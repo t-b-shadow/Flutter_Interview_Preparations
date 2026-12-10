@@ -33,10 +33,13 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Work order'), findsOneWidget);
-    expect(
-      find.text('Checklist and submission will be added in later milestones.'),
-      findsOneWidget,
+    await tester.scrollUntilVisible(
+      find.text('Complete visual inspection'),
+      200,
+      scrollable: find.byType(Scrollable).last,
     );
+    expect(find.text('Checklist'), findsOneWidget);
+    expect(find.text('Complete visual inspection'), findsOneWidget);
   });
 
   testWidgets('saves a note draft and shows its pending state', (tester) async {
@@ -60,6 +63,36 @@ void main() {
       repository.drafts['WO-1042']?.note,
       'Filter replacement is required.',
     );
+  });
+
+  testWidgets('saves checklist changes before showing pending feedback', (
+    tester,
+  ) async {
+    final repository = _FakeWorkOrdersRepository([
+      () async => sampleWorkOrders,
+    ]);
+    await tester.pumpWidget(_screen(repository));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Inspect rooftop HVAC'));
+    await tester.pumpAndSettle();
+
+    final checklistItem = find.byKey(
+      const ValueKey('checklist-item-visual-inspection'),
+    );
+    await tester.scrollUntilVisible(
+      checklistItem,
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.tap(checklistItem);
+    await tester.pumpAndSettle();
+
+    expect(
+      repository.checklistAnswers['WO-1042']?['visual-inspection'],
+      isTrue,
+    );
+    expect(find.text('1 of 2 complete'), findsOneWidget);
+    expect(find.text('Saved on this device · waiting to sync'), findsOneWidget);
   });
 
   testWidgets('shows loading while the repository is waiting', (tester) async {
@@ -121,12 +154,18 @@ void main() {
       workOrderId: 'WO-1042',
       note: 'Account A private draft',
     );
+    await accountA.setChecklistItemCompletion(
+      workOrderId: 'WO-1042',
+      itemId: 'visual-inspection',
+      isComplete: true,
+    );
     await accountA.close();
 
     final accountB = await _openRepository(path, accountScopeId: 'account-b');
     try {
       expect(await accountB.getAssignedWorkOrders(), isEmpty);
       expect(await accountB.getDraft('WO-1042'), isNull);
+      expect(await accountB.getChecklistAnswers('WO-1042'), isEmpty);
       expect(await accountB.getPendingOperations(), isEmpty);
     } finally {
       await accountB.close();
@@ -142,7 +181,10 @@ void main() {
       (await reopenedAccountA.getDraft('WO-1042'))?.note,
       'Account A private draft',
     );
-    expect(await reopenedAccountA.getPendingOperations(), hasLength(1));
+    expect(await reopenedAccountA.getChecklistAnswers('WO-1042'), {
+      'visual-inspection': true,
+    });
+    expect(await reopenedAccountA.getPendingOperations(), hasLength(2));
   });
 
   test('saves and coalesces a note outbox operation across restarts', () async {
@@ -177,6 +219,60 @@ void main() {
     expect(restoredDraft?.note, 'Updated note');
     expect(restoredDraft?.operationId, firstDraft.operationId);
     expect((await reopened.getPendingOperations()), hasLength(1));
+  });
+
+  test('coalesces checklist toggles into one durable operation', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'field_ops_checklist_',
+    );
+    final path = '${directory.path}${Platform.pathSeparator}cache.db';
+    addTearDown(() => directory.delete(recursive: true));
+
+    final repository = await _openRepository(
+      path,
+      accountScopeId: 'account-a',
+      operationIdFactory: () => 'checklist-operation-1',
+    );
+    await repository.setChecklistItemCompletion(
+      workOrderId: 'WO-1042',
+      itemId: 'visual-inspection',
+      isComplete: true,
+    );
+    final firstOperation = (await repository.getPendingOperations()).single;
+    await repository.setChecklistItemCompletion(
+      workOrderId: 'WO-1042',
+      itemId: 'visual-inspection',
+      isComplete: false,
+    );
+    await repository.setChecklistItemCompletion(
+      workOrderId: 'WO-1042',
+      itemId: 'visual-inspection',
+      isComplete: true,
+    );
+
+    final pending = await repository.getPendingOperations();
+    expect(pending, hasLength(1));
+    expect(pending.single.operationId, firstOperation.operationId);
+    expect(
+      pending.single.operationType,
+      WorkOrderOperationType.setChecklistItem,
+    );
+    expect(pending.single.checklistItemId, 'visual-inspection');
+    expect(pending.single.isComplete, isTrue);
+    expect(await repository.getChecklistAnswers('WO-1042'), {
+      'visual-inspection': true,
+    });
+    await repository.close();
+
+    final reopened = await _openRepository(path, accountScopeId: 'account-a');
+    addTearDown(reopened.close);
+    expect(await reopened.getChecklistAnswers('WO-1042'), {
+      'visual-inspection': true,
+    });
+    final restoredPending = await reopened.getPendingOperations();
+    expect(restoredPending, hasLength(1));
+    expect(restoredPending.single.operationId, firstOperation.operationId);
+    expect(restoredPending.single.isComplete, isTrue);
   });
 
   test('migrates schema version 1 and retains cached records', () async {
@@ -227,8 +323,7 @@ void main() {
       ),
     ]);
     expect(await repository.getDraft('WO-OLD'), isNull);
-    expect(await repository.getPendingOperations(), isEmpty);
-    expect(await repository.getDraft('WO-OLD'), isNull);
+    expect(await repository.getChecklistAnswers('WO-OLD'), isEmpty);
     expect(await repository.getPendingOperations(), isEmpty);
   });
 }
@@ -255,6 +350,7 @@ class _FakeWorkOrdersRepository implements WorkOrdersRepository {
 
   final List<Future<List<WorkOrder>> Function()> _responses;
   final Map<String, WorkOrderDraft> drafts = {};
+  final Map<String, Map<String, bool>> checklistAnswers = {};
   int requestCount = 0;
   int _nextOperationId = 0;
 
@@ -285,5 +381,18 @@ class _FakeWorkOrdersRepository implements WorkOrdersRepository {
     );
     drafts[workOrderId] = draft;
     return draft;
+  }
+
+  @override
+  Future<Map<String, bool>> getChecklistAnswers(String workOrderId) async =>
+      Map.unmodifiable(checklistAnswers[workOrderId] ?? const {});
+
+  @override
+  Future<void> setChecklistItemCompletion({
+    required String workOrderId,
+    required String itemId,
+    required bool isComplete,
+  }) async {
+    checklistAnswers.putIfAbsent(workOrderId, () => {})[itemId] = isComplete;
   }
 }

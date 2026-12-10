@@ -373,6 +373,7 @@ Not every section needs equal length. Avoid repeating material; cross-link to th
 - [x] Complete all seven timed rounds and add integrated mock loops with weak-area remediation.
 - [x] Start the FieldOps capstone with a product brief, architecture/milestones, Android/iOS scaffold, and tested first UI slice.
 - [x] Add the FieldOps repository boundary, demo implementation, and loading/empty/error/retry states with widget tests.
-- [x] Add the FieldOps SQLite cache, account-scoped repository, and v1-to-v3 schema migration with persistence tests.
-- [x] Start Milestone 4 with atomically persisted note drafts, a coalescing outbox operation, and stable operation IDs.
-- [ ] Complete checklist/offline sync/conflict handling and the remaining capstone milestones; finish the final SDK/reference review.
+- [x] Add the FieldOps SQLite cache, account-scoped repository, and v1-to-v4 schema migration with persistence tests.
+- [x] Implement local checklist definitions/answers, accessible checklist UI, account-scoped persistence, and coalesced pending operations.
+- [x] Implement atomically persisted note drafts, coalesced outbox operations, and stable operation IDs.
+- [ ] Implement remote delivery/reconciliation/conflict handling and the remaining capstone milestones; finish the final SDK/reference review.

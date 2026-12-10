@@ -15,9 +15,10 @@ class SqliteWorkOrdersRepository implements WorkOrdersRepository {
     required this._operationIdFactory,
   });
 
-  static const int schemaVersion = 3;
+  static const int schemaVersion = 4;
   static const String _tableName = 'work_orders';
   static const String _draftsTableName = 'work_order_drafts';
+  static const String _checklistAnswersTableName = 'checklist_answers';
   static const String _outboxTableName = 'outbox';
 
   final sqflite.Database _database;
@@ -88,9 +89,7 @@ class SqliteWorkOrdersRepository implements WorkOrdersRepository {
     required String workOrderId,
     required String note,
   }) {
-    if (workOrderId.trim().isEmpty) {
-      throw ArgumentError.value(workOrderId, 'workOrderId');
-    }
+    _validateIdentifier(workOrderId, 'workOrderId');
 
     final now = DateTime.now().toUtc();
     final timestamp = now.millisecondsSinceEpoch;
@@ -111,11 +110,8 @@ class SqliteWorkOrdersRepository implements WorkOrdersRepository {
 
       final existingOperation = pendingRows.isEmpty ? null : pendingRows.single;
       final operationId = existingOperation == null
-          ? _operationIdFactory()
+          ? _newOperationId()
           : existingOperation['operation_id']! as String;
-      if (operationId.trim().isEmpty) {
-        throw StateError('The operation ID factory returned an empty ID.');
-      }
       final createdAt = existingOperation == null
           ? timestamp
           : existingOperation['created_at']! as int;
@@ -156,6 +152,100 @@ class SqliteWorkOrdersRepository implements WorkOrdersRepository {
         syncState: DraftSyncState.pendingSync,
         updatedAt: now,
       );
+    });
+  }
+
+  @override
+  Future<Map<String, bool>> getChecklistAnswers(String workOrderId) async {
+    final rows = await _database.query(
+      _checklistAnswersTableName,
+      columns: ['item_id', 'is_complete'],
+      where: 'account_scope_id = ? AND work_order_id = ?',
+      whereArgs: [_accountScopeId, workOrderId],
+    );
+
+    return Map.fromEntries(
+      rows.map(
+        (row) => MapEntry(
+          row['item_id']! as String,
+          row['is_complete']! as int == 1,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Future<void> setChecklistItemCompletion({
+    required String workOrderId,
+    required String itemId,
+    required bool isComplete,
+  }) {
+    _validateIdentifier(workOrderId, 'workOrderId');
+    _validateIdentifier(itemId, 'itemId');
+
+    final timestamp = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final payload = jsonEncode({'isComplete': isComplete});
+
+    return _database.transaction((transaction) async {
+      final pendingRows = await transaction.query(
+        _outboxTableName,
+        columns: ['operation_id', 'created_at'],
+        where: '''
+          account_scope_id = ? AND work_order_id = ? AND entity_id = ?
+          AND operation_type = ? AND status = ?
+        ''',
+        whereArgs: [
+          _accountScopeId,
+          workOrderId,
+          itemId,
+          'set_checklist_item',
+          'pending',
+        ],
+        orderBy: 'created_at ASC',
+        limit: 1,
+      );
+
+      final existingOperation = pendingRows.isEmpty ? null : pendingRows.single;
+      final operationId = existingOperation == null
+          ? _newOperationId()
+          : existingOperation['operation_id']! as String;
+      final createdAt = existingOperation == null
+          ? timestamp
+          : existingOperation['created_at']! as int;
+
+      await transaction.insert(
+        _checklistAnswersTableName,
+        {
+          'account_scope_id': _accountScopeId,
+          'work_order_id': workOrderId,
+          'item_id': itemId,
+          'is_complete': isComplete ? 1 : 0,
+          'operation_id': operationId,
+          'updated_at': timestamp,
+        },
+        conflictAlgorithm: sqflite.ConflictAlgorithm.replace,
+      );
+
+      final outboxValues = {'payload_json': payload, 'status': 'pending'};
+      if (existingOperation == null) {
+        await transaction.insert(_outboxTableName, {
+          'operation_id': operationId,
+          'account_scope_id': _accountScopeId,
+          'work_order_id': workOrderId,
+          'operation_type': 'set_checklist_item',
+          'entity_id': itemId,
+          ...outboxValues,
+          'attempt_count': 0,
+          'created_at': createdAt,
+        });
+      } else {
+        await transaction.update(
+          _outboxTableName,
+          outboxValues,
+          where: 'operation_id = ? AND account_scope_id = ?',
+          whereArgs: [operationId, _accountScopeId],
+        );
+      }
     });
   }
 
@@ -210,6 +300,14 @@ class SqliteWorkOrdersRepository implements WorkOrdersRepository {
 
   Future<void> close() => _database.close();
 
+  String _newOperationId() {
+    final operationId = _operationIdFactory();
+    if (operationId.trim().isEmpty) {
+      throw StateError('The operation ID factory returned an empty ID.');
+    }
+    return operationId;
+  }
+
   static Future<void> _onCreate(sqflite.Database database, int version) async {
     await database.execute('''
       CREATE TABLE $_tableName (
@@ -220,6 +318,7 @@ class SqliteWorkOrdersRepository implements WorkOrdersRepository {
         status TEXT NOT NULL,
         position INTEGER NOT NULL,
         cached_at INTEGER NOT NULL,
+        checklist_json TEXT NOT NULL,
         PRIMARY KEY (account_scope_id, id)
       )
     ''');
@@ -227,7 +326,7 @@ class SqliteWorkOrdersRepository implements WorkOrdersRepository {
       CREATE INDEX work_orders_scope_position
       ON $_tableName (account_scope_id, position)
     ''');
-    await _createDraftTables(database);
+    await _createDraftTables(database, includeChecklist: true);
   }
 
   static Future<void> _onUpgrade(
@@ -242,11 +341,29 @@ class SqliteWorkOrdersRepository implements WorkOrdersRepository {
       ''');
     }
     if (oldVersion < 3 && newVersion >= 3) {
-      await _createDraftTables(database);
+      await _createDraftTables(database, includeChecklist: false);
+    }
+    if (oldVersion < 4 && newVersion >= 4) {
+      await database.execute('''
+        ALTER TABLE $_tableName
+        ADD COLUMN checklist_json TEXT NOT NULL DEFAULT '[]'
+      ''');
+      await database.execute(
+        'ALTER TABLE $_outboxTableName ADD COLUMN entity_id TEXT',
+      );
+      await _createChecklistAnswersTable(database);
+      await database.execute('''
+        CREATE UNIQUE INDEX outbox_one_pending_checklist_item
+        ON $_outboxTableName (account_scope_id, work_order_id, entity_id)
+        WHERE status = 'pending' AND operation_type = 'set_checklist_item'
+      ''');
     }
   }
 
-  static Future<void> _createDraftTables(sqflite.Database database) async {
+  static Future<void> _createDraftTables(
+    sqflite.Database database, {
+    required bool includeChecklist,
+  }) async {
     await database.execute('''
       CREATE TABLE $_draftsTableName (
         account_scope_id TEXT NOT NULL,
@@ -264,6 +381,7 @@ class SqliteWorkOrdersRepository implements WorkOrdersRepository {
         account_scope_id TEXT NOT NULL,
         work_order_id TEXT NOT NULL,
         operation_type TEXT NOT NULL,
+        ${includeChecklist ? 'entity_id TEXT,' : ''}
         payload_json TEXT NOT NULL,
         status TEXT NOT NULL,
         attempt_count INTEGER NOT NULL DEFAULT 0,
@@ -279,6 +397,30 @@ class SqliteWorkOrdersRepository implements WorkOrdersRepository {
       ON $_outboxTableName (account_scope_id, work_order_id, operation_type)
       WHERE status = 'pending' AND operation_type = 'save_note'
     ''');
+    if (includeChecklist) {
+      await _createChecklistAnswersTable(database);
+      await database.execute('''
+        CREATE UNIQUE INDEX outbox_one_pending_checklist_item
+        ON $_outboxTableName (account_scope_id, work_order_id, entity_id)
+        WHERE status = 'pending' AND operation_type = 'set_checklist_item'
+      ''');
+    }
+  }
+
+  static Future<void> _createChecklistAnswersTable(
+    sqflite.Database database,
+  ) async {
+    await database.execute('''
+      CREATE TABLE $_checklistAnswersTableName (
+        account_scope_id TEXT NOT NULL,
+        work_order_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        is_complete INTEGER NOT NULL CHECK (is_complete IN (0, 1)),
+        operation_id TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (account_scope_id, work_order_id, item_id)
+      )
+    ''');
   }
 
   static WorkOrder _workOrderFromRow(Map<String, Object?> row) {
@@ -289,12 +431,14 @@ class SqliteWorkOrdersRepository implements WorkOrdersRepository {
         'Unsupported cached work-order status: $statusName',
       ),
     );
+    final checklist = _checklistFromJson(row['checklist_json']! as String);
 
     return WorkOrder(
       id: row['id']! as String,
       title: row['title']! as String,
       site: row['site']! as String,
       status: status,
+      checklist: checklist,
     );
   }
 
@@ -323,21 +467,71 @@ class SqliteWorkOrdersRepository implements WorkOrdersRepository {
     Map<String, Object?> row,
   ) {
     final decodedPayload = jsonDecode(row['payload_json']! as String);
-    if (decodedPayload is! Map<String, dynamic> ||
-        decodedPayload['note'] is! String) {
+    if (decodedPayload is! Map<String, dynamic>) {
       throw const FormatException('Unsupported work-order outbox payload.');
     }
 
-    return PendingWorkOrderOperation(
-      operationId: row['operation_id']! as String,
-      workOrderId: row['work_order_id']! as String,
-      note: decodedPayload['note']! as String,
-      attemptCount: row['attempt_count']! as int,
-      createdAt: DateTime.fromMillisecondsSinceEpoch(
-        row['created_at']! as int,
-        isUtc: true,
-      ),
+    final operationType = row['operation_type']! as String;
+    final operationId = row['operation_id']! as String;
+    final workOrderId = row['work_order_id']! as String;
+    final attemptCount = row['attempt_count']! as int;
+    final createdAt = DateTime.fromMillisecondsSinceEpoch(
+      row['created_at']! as int,
+      isUtc: true,
     );
+
+    switch (operationType) {
+      case 'save_note':
+        final note = decodedPayload['note'];
+        if (note is! String) {
+          throw const FormatException('Invalid note outbox payload.');
+        }
+        return PendingWorkOrderOperation(
+          operationId: operationId,
+          workOrderId: workOrderId,
+          operationType: WorkOrderOperationType.saveNote,
+          attemptCount: attemptCount,
+          createdAt: createdAt,
+          note: note,
+        );
+      case 'set_checklist_item':
+        final itemId = row['entity_id'];
+        final isComplete = decodedPayload['isComplete'];
+        if (itemId is! String || itemId.isEmpty || isComplete is! bool) {
+          throw const FormatException('Invalid checklist outbox payload.');
+        }
+        return PendingWorkOrderOperation(
+          operationId: operationId,
+          workOrderId: workOrderId,
+          operationType: WorkOrderOperationType.setChecklistItem,
+          attemptCount: attemptCount,
+          createdAt: createdAt,
+          checklistItemId: itemId,
+          isComplete: isComplete,
+        );
+      default:
+        throw FormatException('Unsupported outbox operation: $operationType');
+    }
+  }
+
+  static List<ChecklistItem> _checklistFromJson(String json) {
+    final decoded = jsonDecode(json);
+    if (decoded is! List) {
+      throw const FormatException('Invalid work-order checklist cache.');
+    }
+    return decoded
+        .map((item) {
+          if (item is! Map<String, dynamic> ||
+              item['id'] is! String ||
+              item['label'] is! String) {
+            throw const FormatException('Invalid work-order checklist item.');
+          }
+          return ChecklistItem(
+            id: item['id']! as String,
+            label: item['label']! as String,
+          );
+        })
+        .toList(growable: false);
   }
 
   static Map<String, Object?> _rowFromWorkOrder(WorkOrder workOrder) => {
@@ -345,7 +539,16 @@ class SqliteWorkOrdersRepository implements WorkOrdersRepository {
     'title': workOrder.title,
     'site': workOrder.site,
     'status': workOrder.status.name,
+    'checklist_json': jsonEncode(
+      workOrder.checklist
+          .map((item) => {'id': item.id, 'label': item.label})
+          .toList(growable: false),
+    ),
   };
+
+  static void _validateIdentifier(String value, String name) {
+    if (value.trim().isEmpty) throw ArgumentError.value(value, name);
+  }
 }
 
 String _generateOperationId() {

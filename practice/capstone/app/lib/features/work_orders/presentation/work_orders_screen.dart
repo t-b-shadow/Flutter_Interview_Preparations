@@ -216,13 +216,20 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
   bool _loadFailed = false;
   bool _saveFailed = false;
   bool _isDirty = false;
+  Map<String, bool> _checklistAnswers = {};
+  final Set<String> _savingChecklistItems = {};
+  final Set<String> _failedChecklistItems = {};
+  bool _isLoadingChecklist = true;
+  bool _checklistLoadFailed = false;
   int _loadGeneration = 0;
+  int _checklistGeneration = 0;
 
   @override
   void initState() {
     super.initState();
     _noteController = TextEditingController();
     unawaited(_loadDraft());
+    unawaited(_loadChecklist());
   }
 
   @override
@@ -236,13 +243,20 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
       _loadFailed = false;
       _saveFailed = false;
       _isDirty = false;
+      _checklistAnswers = {};
+      _savingChecklistItems.clear();
+      _failedChecklistItems.clear();
+      _isLoadingChecklist = true;
+      _checklistLoadFailed = false;
       unawaited(_loadDraft());
+      unawaited(_loadChecklist());
     }
   }
 
   @override
   void dispose() {
     _loadGeneration++;
+    _checklistGeneration++;
     _noteController.dispose();
     super.dispose();
   }
@@ -298,6 +312,93 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
       _loadFailed = false;
     });
     unawaited(_loadDraft());
+  }
+
+  Future<void> _loadChecklist() async {
+    final generation = ++_checklistGeneration;
+    try {
+      final answers = await widget.repository.getChecklistAnswers(
+        widget.workOrder.id,
+      );
+      if (!mounted || generation != _checklistGeneration) return;
+      setState(() {
+        _checklistAnswers = Map.of(answers);
+        _isLoadingChecklist = false;
+        _checklistLoadFailed = false;
+      });
+    } catch (_) {
+      if (!mounted || generation != _checklistGeneration) return;
+      setState(() {
+        _isLoadingChecklist = false;
+        _checklistLoadFailed = true;
+      });
+    }
+  }
+
+  void _retryLoadChecklist() {
+    setState(() {
+      _isLoadingChecklist = true;
+      _checklistLoadFailed = false;
+    });
+    unawaited(_loadChecklist());
+  }
+
+  Future<void> _setChecklistItem(String itemId, bool isComplete) async {
+    final generation = _checklistGeneration;
+    setState(() {
+      _savingChecklistItems.add(itemId);
+      _failedChecklistItems.remove(itemId);
+    });
+
+    try {
+      await widget.repository.setChecklistItemCompletion(
+        workOrderId: widget.workOrder.id,
+        itemId: itemId,
+        isComplete: isComplete,
+      );
+      if (!mounted || generation != _checklistGeneration) return;
+      setState(() {
+        _checklistAnswers[itemId] = isComplete;
+        _failedChecklistItems.remove(itemId);
+      });
+    } catch (_) {
+      if (!mounted || generation != _checklistGeneration) return;
+      setState(() => _failedChecklistItems.add(itemId));
+    } finally {
+      if (mounted && generation == _checklistGeneration) {
+        setState(() => _savingChecklistItems.remove(itemId));
+      }
+    }
+  }
+
+  Widget _buildChecklistItem(ChecklistItem item) {
+    final isSaving = _savingChecklistItems.contains(item.id);
+    final hasFailed = _failedChecklistItems.contains(item.id);
+    final isComplete = _checklistAnswers[item.id] ?? false;
+
+    return CheckboxListTile(
+      key: ValueKey('checklist-item-${item.id}'),
+      contentPadding: EdgeInsets.zero,
+      value: isComplete,
+      title: Text(item.label),
+      subtitle: Text(
+        isSaving
+            ? 'Saving on this device…'
+            : hasFailed
+            ? 'Could not save. Try changing this item again.'
+            : _checklistAnswers.containsKey(item.id)
+            ? 'Saved on this device · waiting to sync'
+            : 'Not complete',
+      ),
+      controlAffinity: ListTileControlAffinity.leading,
+      onChanged: isSaving
+          ? null
+          : (value) {
+              if (value != null) {
+                unawaited(_setChecklistItem(item.id, value));
+              }
+            },
+    );
   }
 
   @override
@@ -389,9 +490,38 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
           label: Text(_isSaving ? 'Saving…' : 'Save draft'),
         ),
         const SizedBox(height: 24),
-        const Text(
-          'Checklist and submission will be added in later milestones.',
-        ),
+        Text('Checklist', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        if (_isLoadingChecklist)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: Center(
+              child: CircularProgressIndicator(
+                semanticsLabel: 'Loading checklist',
+              ),
+            ),
+          )
+        else if (_checklistLoadFailed)
+          Row(
+            children: [
+              const Expanded(child: Text('Could not load the checklist.')),
+              TextButton(
+                onPressed: _retryLoadChecklist,
+                child: const Text('Try again'),
+              ),
+            ],
+          )
+        else if (widget.workOrder.checklist.isEmpty)
+          const Text('No checklist items are available.')
+        else ...[
+          Text(
+            '${widget.workOrder.checklist.where((item) => _checklistAnswers[item.id] ?? false).length} of ${widget.workOrder.checklist.length} complete',
+            key: const ValueKey('checklist-progress'),
+          ),
+          const SizedBox(height: 4),
+          for (final item in widget.workOrder.checklist)
+            _buildChecklistItem(item),
+        ],
       ],
     );
   }

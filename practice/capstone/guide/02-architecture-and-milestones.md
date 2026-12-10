@@ -26,7 +26,7 @@ state, accepted submissions, idempotency, conflict/version semantics, and upload
 acceptance.
 ```
 
-Milestone 1 started with a model, two screens, and synthetic data. Milestone 2 added a repository contract and injectable state loading. Milestone 3 added a SQLite-backed local cache. Milestone 4 is incrementally adding durable user drafts and an outbox; checklist editing and network delivery are not complete yet. Add further layers only when a real behavior needs them; do not create unused abstractions just to match the diagram.
+Milestone 1 started with a model, two screens, and synthetic data. Milestone 2 added a repository contract and injectable state loading. Milestone 3 added a SQLite-backed local cache. Milestone 4 now persists note drafts and checklist answers with coalesced outbox operations; remote delivery and conflict handling are still incomplete. Add further layers only when a real behavior needs them; do not create unused abstractions just to match the diagram.
 
 ## 2. Data and state ownership
 
@@ -44,15 +44,17 @@ The capstone uses `sqflite` for the mobile SQLite store and `sqflite_common_ffi`
 
 The `work_orders` table is keyed by `(account_scope_id, id)` and stores the synthetic record fields, stable list position, and cache timestamp. Reads and snapshot replacement are always filtered by the repository's account scope. Snapshot replacement uses a transaction so readers do not observe a partially replaced list.
 
-Schema version 2 added `cached_at`; schema version 3 adds `work_order_drafts` and `outbox`. Migrations from version 1 add both changes in order while preserving existing work orders. Downgrades fail rather than deleting local data. Tests exercise persistence across repository reopen, account-scope isolation, operation coalescing, and the v1-to-v3 migration.
+Schema version 2 added `cached_at`; schema version 3 added `work_order_drafts` and `outbox`; schema version 4 adds cached checklist definitions, account-scoped `checklist_answers`, and `entity_id` plus a partial unique index for pending checklist-item operations. Migrations from version 1 apply these changes in order while preserving existing work orders. Downgrades fail rather than deleting local data. Tests exercise persistence across repository reopen, account-scope isolation, note/checklist operation coalescing, and the v1-to-v4 migration.
 
 `main` opens a repository for the fixed demo account and seeds sample rows only when that scope is empty. This is a development bootstrap, not a server refresh policy; remove or replace it when remote data is introduced. The current repository returns local rows but does not yet expose freshness metadata or fetch from a backend.
 
-### Milestone 4 local note/outbox decision
+### Milestone 4 local draft/outbox decisions
 
 A note draft and its outbox operation are written in one SQLite transaction. The outbox operation receives a random UUID-style logical ID once; repeated saves of the same still-pending note update its payload while keeping the same ID. A partial unique index prevents more than one pending `save_note` operation per account/work-order. This coalescing rule is specific to a draft's desired final note, not a general policy for append-only events such as comments.
 
-The UI reports **Saved on this device · waiting to sync** only after the transaction succeeds. No code currently sends the outbox to a server, increments attempts, or marks a remote conflict. The identifier is ready to be sent as an idempotency key, but server-side deduplication is not implemented or guaranteed. Checklist operations and conflict/reassignment handling remain future work.
+Each checklist answer and its outbox operation are also written in one SQLite transaction. Repeated changes to the same account/work-order/checklist item update the latest desired boolean while preserving the pending operation ID and creation time. The checklist answer row and operation are account-scoped. The UI updates the displayed answer only after persistence succeeds and labels stored changes as **Saved on this device · waiting to sync**; a failed write leaves the prior value visible and reports the error.
+
+No code currently sends the outbox to a server, increments attempts, or marks a remote conflict. Operation IDs are ready to be used as idempotency keys, but server-side deduplication is not implemented or guaranteed. Server acceptance, delivery/reconciliation, and conflict/reassignment handling remain future work.
 
 Notes are synthetic in this capstone. This SQLite implementation does not encrypt note content; production work must define data classification, platform-protected storage/encryption, retention, sign-out cleanup, and support/export policy before storing sensitive field notes.
 
@@ -80,6 +82,14 @@ Notes are synthetic in this capstone. This SQLite implementation does not encryp
 3. One transaction writes the draft and a `pending` outbox record. If a pending note operation already exists for that work order, its payload is replaced while the original operation ID and creation time are retained.
 4. Only after the transaction commits does the UI show the local-saved/pending state.
 5. The outbox is queryable by account scope, status, and creation order. No sender or network retry is present yet.
+
+### Current local checklist-write path
+
+1. The detail screen loads account/work-order-scoped answers; absent answer rows are treated as incomplete.
+2. The user changes one checklist item. The repository transaction upserts the boolean answer and a `pending` `set_checklist_item` operation.
+3. If the same item already has a pending operation in that scope, its payload is replaced while the operation ID and creation time remain stable.
+4. The UI confirms the changed answer only when the transaction completes; failures keep the previous answer and show an actionable retry-by-changing-again message.
+5. The pending operation can be queried locally, but no sender, server response, or conflict resolution exists yet.
 
 ### Planned remote write path
 
@@ -112,9 +122,9 @@ Operating-system background execution is best-effort and platform-controlled. De
 
 ### Repository/database tests
 
-- **Implemented:** persistence across repository reopen, account-scope isolation, v1-to-v3 schema migration preserving cached records, and atomic note-draft/outbox coalescing across reopen.
+- **Implemented:** persistence across repository reopen, account-scope isolation for checklist answers and pending operations, v1-to-v4 schema migration preserving cached records, atomic note-draft/outbox coalescing, checklist toggle coalescing, and widget coverage for local pending feedback.
 - **Future:** cache-first remote refresh with cached data retained on refresh failure.
-- **Future:** delivery attempts, server idempotency/reconciliation, conflict transitions, and checklist commands.
+- **Future:** delivery attempts, server idempotency/reconciliation, conflict transitions, and end-to-end sync behavior.
 - **Future:** cursor update only after remote data commit.
 - Migration from each supported schema; migration failure must not silently erase user data.
 - Account/tenant scoping and sign-out policy (authentication/sign-out behavior is not implemented yet).

@@ -7,6 +7,7 @@ class DemoWorkOrdersRepository implements WorkOrdersRepository {
 
   final List<WorkOrder> workOrders;
   final Map<String, WorkOrderDraft> _drafts = {};
+  final Map<String, Map<String, bool>> _checklistAnswers = {};
   int _nextOperationId = 0;
 
   @override
@@ -32,5 +33,19 @@ class DemoWorkOrdersRepository implements WorkOrdersRepository {
     );
     _drafts[workOrderId] = draft;
     return draft;
+  }
+
+  @override
+  Future<Map<String, bool>> getChecklistAnswers(String workOrderId) async =>
+      Map.unmodifiable(_checklistAnswers[workOrderId] ?? const {});
+
+  @override
+  Future<void> setChecklistItemCompletion({
+    required String workOrderId,
+    required String itemId,
+    required bool isComplete,
+  }) async {
+    final answers = _checklistAnswers.putIfAbsent(workOrderId, () => {});
+    answers[itemId] = isComplete;
   }
 }

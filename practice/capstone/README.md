@@ -10,10 +10,10 @@ This is a learning project, not a production-ready field-service product. The ca
 - **Milestone 1 — Flutter app shell and work-order list/detail slice:** implemented with synthetic sample data; `flutter analyze` and widget tests pass.
 - **Milestone 2 — Repository boundary and screen states:** implemented with an injectable demo repository; loading, empty, error, retry, and data states have widget coverage.
 - **Milestone 3 — SQLite cache and schema migration:** implemented with account-scoped reads/writes, versioned migrations, and persistence/isolation tests.
-- **Milestone 4 — Offline note draft/outbox foundation:** in progress; note drafts persist atomically with a pending operation and stable operation ID. No network sync worker is implemented yet.
-- **Not implemented yet:** checklist drafts, authentication, remote APIs/cache refresh, operation delivery/reconciliation/conflict handling, photo handling, notifications, production telemetry, signing, and deployment.
+- **Milestone 4 — Offline draft/outbox foundation:** in progress; notes and checklist answers persist locally with coalesced pending operations and stable operation IDs. Schema v4 migrations, account scoping, persistence, and checklist UI have automated coverage.
+- **Not implemented yet:** authentication, remote APIs/cache refresh, operation delivery/reconciliation/conflict handling, photo handling, notifications, production telemetry, signing, and deployment.
 
-The app persists synthetic demonstration work orders and local note drafts in SQLite. Pending notes remain on-device: there is no remote API or sync worker, so they are not server-accepted. Do not use real customer data or present the demo as production-ready.
+The app persists synthetic demonstration work orders, local note drafts, and checklist answers in SQLite. Pending operations remain on-device: there is no remote API or sync worker, so nothing is server-accepted. Do not use real customer data or present the demo as production-ready.
 
 ## Start the app
 
@@ -47,7 +47,7 @@ The project was scaffolded with Flutter **3.47.8** and Dart **3.13.7** in the pr
 | 1         | App shell, accessible work-order list, and detail route using synthetic work-order data                            | Complete    |
 | 2         | Repository contract, demo implementation, loading/empty/error/retry states                                         | Complete    |
 | 3         | SQLite local cache, account scoping, schema versioning/migration, persistent reads                                 | Complete    |
-| 4         | Durable note-draft/outbox foundation; checklist, network sync and conflict resolution remain                       | In progress |
+| 4         | Durable note/checklist drafts and coalesced outbox operations; network sync and conflict resolution remain         | In progress |
 | 5         | Photo capture/selection, protected local lifecycle, resumable upload design and tests                              | Planned     |
 | 6         | Authentication/session boundaries, deep links, lifecycle/background constraints, accessibility/localization review | Planned     |
 | 7         | Integration/contract tests, CI quality gates, observability, security/privacy review                               | Planned     |

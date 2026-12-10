@@ -64,7 +64,7 @@ The capstone focuses on mobile-client responsibilities and the contracts it need
 - On reconnect, eligible operations are submitted with stable logical identity and retry policy.
 - A timeout after a possible server acceptance is treated as an unknown outcome and reconciled; it is not blindly converted into a new operation.
 
-**Current capstone slice:** A note can be saved to the local SQLite draft/outbox with a stable operation ID and is shown as pending. Checklist editing, a network sender, server acceptance, and conflict reconciliation are not implemented yet.
+**Current capstone slice:** Notes and checklist answers can be saved to the local SQLite draft/outbox with stable operation IDs. The detail screen labels saved changes as local and waiting to sync only after persistence succeeds. There is no network sender, server acceptance, or conflict reconciliation yet.
 
 ### FR-4: Conflict and reassignment
 
