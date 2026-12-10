@@ -5,6 +5,7 @@ import 'package:field_ops_capstone/app.dart';
 import 'package:field_ops_capstone/features/work_orders/data/demo_work_orders_repository.dart';
 import 'package:field_ops_capstone/features/work_orders/data/sqlite_work_orders_repository.dart';
 import 'package:field_ops_capstone/features/work_orders/domain/work_order.dart';
+import 'package:field_ops_capstone/features/work_orders/domain/work_order_draft.dart';
 import 'package:field_ops_capstone/features/work_orders/domain/work_orders_repository.dart';
 import 'package:field_ops_capstone/features/work_orders/presentation/work_orders_screen.dart';
 import 'package:flutter/material.dart';
@@ -17,7 +18,7 @@ void main() {
 
   testWidgets('shows work orders and opens a detail screen', (tester) async {
     await tester.pumpWidget(
-      const FieldOpsApp(repository: DemoWorkOrdersRepository()),
+      FieldOpsApp(repository: DemoWorkOrdersRepository()),
     );
     await tester.pumpAndSettle();
 
@@ -33,10 +34,31 @@ void main() {
 
     expect(find.text('Work order'), findsOneWidget);
     expect(
-      find.text(
-        'Checklist and offline submission will be added in later milestones.',
-      ),
+      find.text('Checklist and submission will be added in later milestones.'),
       findsOneWidget,
+    );
+  });
+
+  testWidgets('saves a note draft and shows its pending state', (tester) async {
+    final repository = _FakeWorkOrdersRepository([
+      () async => sampleWorkOrders,
+    ]);
+    await tester.pumpWidget(_screen(repository));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Inspect rooftop HVAC'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('work-order-note-WO-1042')),
+      'Filter replacement is required.',
+    );
+    await tester.tap(find.text('Save draft'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Saved on this device · waiting to sync'), findsOneWidget);
+    expect(
+      repository.drafts['WO-1042']?.note,
+      'Filter replacement is required.',
     );
   });
 
@@ -95,11 +117,17 @@ void main() {
 
     final accountA = await _openRepository(path, accountScopeId: 'account-a');
     await accountA.replaceCachedWorkOrders(sampleWorkOrders);
+    await accountA.saveNoteDraft(
+      workOrderId: 'WO-1042',
+      note: 'Account A private draft',
+    );
     await accountA.close();
 
     final accountB = await _openRepository(path, accountScopeId: 'account-b');
     try {
       expect(await accountB.getAssignedWorkOrders(), isEmpty);
+      expect(await accountB.getDraft('WO-1042'), isNull);
+      expect(await accountB.getPendingOperations(), isEmpty);
     } finally {
       await accountB.close();
     }
@@ -110,6 +138,45 @@ void main() {
     );
     addTearDown(reopenedAccountA.close);
     expect(await reopenedAccountA.getAssignedWorkOrders(), sampleWorkOrders);
+    expect(
+      (await reopenedAccountA.getDraft('WO-1042'))?.note,
+      'Account A private draft',
+    );
+    expect(await reopenedAccountA.getPendingOperations(), hasLength(1));
+  });
+
+  test('saves and coalesces a note outbox operation across restarts', () async {
+    final directory = await Directory.systemTemp.createTemp('field_ops_draft_');
+    final path = '${directory.path}${Platform.pathSeparator}cache.db';
+    addTearDown(() => directory.delete(recursive: true));
+
+    final repository = await _openRepository(
+      path,
+      accountScopeId: 'account-a',
+      operationIdFactory: () => 'operation-1',
+    );
+    final firstDraft = await repository.saveNoteDraft(
+      workOrderId: 'WO-1042',
+      note: 'Initial note',
+    );
+    final updatedDraft = await repository.saveNoteDraft(
+      workOrderId: 'WO-1042',
+      note: 'Updated note',
+    );
+
+    expect(updatedDraft.operationId, firstDraft.operationId);
+    final pending = await repository.getPendingOperations();
+    expect(pending, hasLength(1));
+    expect(pending.single.operationId, firstDraft.operationId);
+    expect(pending.single.note, 'Updated note');
+    await repository.close();
+
+    final reopened = await _openRepository(path, accountScopeId: 'account-a');
+    addTearDown(reopened.close);
+    final restoredDraft = await reopened.getDraft('WO-1042');
+    expect(restoredDraft?.note, 'Updated note');
+    expect(restoredDraft?.operationId, firstDraft.operationId);
+    expect((await reopened.getPendingOperations()), hasLength(1));
   });
 
   test('migrates schema version 1 and retains cached records', () async {
@@ -159,6 +226,10 @@ void main() {
         status: WorkOrderStatus.assigned,
       ),
     ]);
+    expect(await repository.getDraft('WO-OLD'), isNull);
+    expect(await repository.getPendingOperations(), isEmpty);
+    expect(await repository.getDraft('WO-OLD'), isNull);
+    expect(await repository.getPendingOperations(), isEmpty);
   });
 }
 
@@ -169,11 +240,13 @@ Widget _screen(WorkOrdersRepository repository) {
 Future<SqliteWorkOrdersRepository> _openRepository(
   String path, {
   required String accountScopeId,
+  String Function()? operationIdFactory,
 }) {
   return SqliteWorkOrdersRepository.open(
     accountScopeId: accountScopeId,
     databasePath: path,
     databaseFactory: databaseFactoryFfi,
+    operationIdFactory: operationIdFactory,
   );
 }
 
@@ -181,12 +254,36 @@ class _FakeWorkOrdersRepository implements WorkOrdersRepository {
   _FakeWorkOrdersRepository(this._responses);
 
   final List<Future<List<WorkOrder>> Function()> _responses;
+  final Map<String, WorkOrderDraft> drafts = {};
   int requestCount = 0;
+  int _nextOperationId = 0;
 
   @override
   Future<List<WorkOrder>> getAssignedWorkOrders() {
     final response = _responses[requestCount];
     requestCount++;
     return response();
+  }
+
+  @override
+  Future<WorkOrderDraft?> getDraft(String workOrderId) async =>
+      drafts[workOrderId];
+
+  @override
+  Future<WorkOrderDraft> saveNoteDraft({
+    required String workOrderId,
+    required String note,
+  }) async {
+    final existing = drafts[workOrderId];
+    final draft = WorkOrderDraft(
+      workOrderId: workOrderId,
+      note: note,
+      operationId:
+          existing?.operationId ?? 'test-operation-${++_nextOperationId}',
+      syncState: DraftSyncState.pendingSync,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    drafts[workOrderId] = draft;
+    return draft;
   }
 }

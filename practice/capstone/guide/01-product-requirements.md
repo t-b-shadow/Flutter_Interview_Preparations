@@ -64,6 +64,8 @@ The capstone focuses on mobile-client responsibilities and the contracts it need
 - On reconnect, eligible operations are submitted with stable logical identity and retry policy.
 - A timeout after a possible server acceptance is treated as an unknown outcome and reconciled; it is not blindly converted into a new operation.
 
+**Current capstone slice:** A note can be saved to the local SQLite draft/outbox with a stable operation ID and is shown as pending. Checklist editing, a network sender, server acceptance, and conflict reconciliation are not implemented yet.
+
 ### FR-4: Conflict and reassignment
 
 - Server authorization and assignment are authoritative.
@@ -100,14 +102,14 @@ These are initial targets for discussion; validate them against product/device r
 
 Use consistent labels across screens and notifications:
 
-| State | Meaning | Candidate user-facing message |
-|---|---|---|
-| Saved on device | Draft/operation is durable locally but has not been accepted by the service | “Saved on this device” |
-| Waiting to sync | Connectivity or policy currently prevents send | “Waiting to send” |
-| Sending | An upload/write attempt is in progress | “Sending…” |
-| Submitted | Server confirmed acceptance | “Submitted” |
-| Needs attention | Server rejected the operation or retry needs user action | Explain the next safe action without deleting the draft |
-| Status unknown | Request may have reached the server, but confirmation was not received | “Checking submission status” rather than prompting duplicate submission |
+| State           | Meaning                                                                     | Candidate user-facing message                                           |
+| --------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Saved on device | Draft/operation is durable locally but has not been accepted by the service | “Saved on this device”                                                  |
+| Waiting to sync | Connectivity or policy currently prevents send                              | “Waiting to send”                                                       |
+| Sending         | An upload/write attempt is in progress                                      | “Sending…”                                                              |
+| Submitted       | Server confirmed acceptance                                                 | “Submitted”                                                             |
+| Needs attention | Server rejected the operation or retry needs user action                    | Explain the next safe action without deleting the draft                 |
+| Status unknown  | Request may have reached the server, but confirmation was not received      | “Checking submission status” rather than prompting duplicate submission |
 
 The exact strings require product writing and localization review. The semantics are more important than these example labels.
 

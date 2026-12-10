@@ -1,26 +1,34 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:sqflite/sqflite.dart' as sqflite;
 
 import '../domain/work_order.dart';
+import '../domain/work_order_draft.dart';
 import '../domain/work_orders_repository.dart';
 
 class SqliteWorkOrdersRepository implements WorkOrdersRepository {
   SqliteWorkOrdersRepository._({
     required this._database,
     required this._accountScopeId,
+    required this._operationIdFactory,
   });
 
-  static const int schemaVersion = 2;
+  static const int schemaVersion = 3;
   static const String _tableName = 'work_orders';
+  static const String _draftsTableName = 'work_order_drafts';
+  static const String _outboxTableName = 'outbox';
 
   final sqflite.Database _database;
   final String _accountScopeId;
+  final String Function() _operationIdFactory;
 
   static Future<SqliteWorkOrdersRepository> open({
     required String accountScopeId,
     String? databasePath,
     sqflite.DatabaseFactory? databaseFactory,
+    String Function()? operationIdFactory,
   }) async {
     if (accountScopeId.trim().isEmpty) {
       throw ArgumentError.value(accountScopeId, 'accountScopeId');
@@ -47,6 +55,7 @@ class SqliteWorkOrdersRepository implements WorkOrdersRepository {
     return SqliteWorkOrdersRepository._(
       database: database,
       accountScopeId: accountScopeId,
+      operationIdFactory: operationIdFactory ?? _generateOperationId,
     );
   }
 
@@ -60,6 +69,105 @@ class SqliteWorkOrdersRepository implements WorkOrdersRepository {
     );
 
     return rows.map(_workOrderFromRow).toList(growable: false);
+  }
+
+  @override
+  Future<WorkOrderDraft?> getDraft(String workOrderId) async {
+    final rows = await _database.query(
+      _draftsTableName,
+      where: 'account_scope_id = ? AND work_order_id = ?',
+      whereArgs: [_accountScopeId, workOrderId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return _draftFromRow(rows.single);
+  }
+
+  @override
+  Future<WorkOrderDraft> saveNoteDraft({
+    required String workOrderId,
+    required String note,
+  }) {
+    if (workOrderId.trim().isEmpty) {
+      throw ArgumentError.value(workOrderId, 'workOrderId');
+    }
+
+    final now = DateTime.now().toUtc();
+    final timestamp = now.millisecondsSinceEpoch;
+    final payload = jsonEncode({'note': note});
+
+    return _database.transaction((transaction) async {
+      final pendingRows = await transaction.query(
+        _outboxTableName,
+        columns: ['operation_id', 'created_at'],
+        where: '''
+          account_scope_id = ? AND work_order_id = ?
+          AND operation_type = ? AND status = ?
+        ''',
+        whereArgs: [_accountScopeId, workOrderId, 'save_note', 'pending'],
+        orderBy: 'created_at ASC',
+        limit: 1,
+      );
+
+      final existingOperation = pendingRows.isEmpty ? null : pendingRows.single;
+      final operationId = existingOperation == null
+          ? _operationIdFactory()
+          : existingOperation['operation_id']! as String;
+      if (operationId.trim().isEmpty) {
+        throw StateError('The operation ID factory returned an empty ID.');
+      }
+      final createdAt = existingOperation == null
+          ? timestamp
+          : existingOperation['created_at']! as int;
+
+      await transaction.insert(_draftsTableName, {
+        'account_scope_id': _accountScopeId,
+        'work_order_id': workOrderId,
+        'note': note,
+        'sync_state': DraftSyncState.pendingSync.name,
+        'operation_id': operationId,
+        'updated_at': timestamp,
+      }, conflictAlgorithm: sqflite.ConflictAlgorithm.replace);
+
+      final outboxValues = {'payload_json': payload, 'status': 'pending'};
+      if (existingOperation == null) {
+        await transaction.insert(_outboxTableName, {
+          'operation_id': operationId,
+          'account_scope_id': _accountScopeId,
+          'work_order_id': workOrderId,
+          'operation_type': 'save_note',
+          ...outboxValues,
+          'attempt_count': 0,
+          'created_at': createdAt,
+        });
+      } else {
+        await transaction.update(
+          _outboxTableName,
+          outboxValues,
+          where: 'operation_id = ? AND account_scope_id = ?',
+          whereArgs: [operationId, _accountScopeId],
+        );
+      }
+
+      return WorkOrderDraft(
+        workOrderId: workOrderId,
+        note: note,
+        operationId: operationId,
+        syncState: DraftSyncState.pendingSync,
+        updatedAt: now,
+      );
+    });
+  }
+
+  Future<List<PendingWorkOrderOperation>> getPendingOperations() async {
+    final rows = await _database.query(
+      _outboxTableName,
+      where: 'account_scope_id = ? AND status = ?',
+      whereArgs: [_accountScopeId, 'pending'],
+      orderBy: 'created_at ASC, operation_id ASC',
+    );
+
+    return rows.map(_pendingOperationFromRow).toList(growable: false);
   }
 
   Future<void> replaceCachedWorkOrders(List<WorkOrder> workOrders) async {
@@ -119,6 +227,7 @@ class SqliteWorkOrdersRepository implements WorkOrdersRepository {
       CREATE INDEX work_orders_scope_position
       ON $_tableName (account_scope_id, position)
     ''');
+    await _createDraftTables(database);
   }
 
   static Future<void> _onUpgrade(
@@ -132,6 +241,44 @@ class SqliteWorkOrdersRepository implements WorkOrdersRepository {
         ADD COLUMN cached_at INTEGER NOT NULL DEFAULT 0
       ''');
     }
+    if (oldVersion < 3 && newVersion >= 3) {
+      await _createDraftTables(database);
+    }
+  }
+
+  static Future<void> _createDraftTables(sqflite.Database database) async {
+    await database.execute('''
+      CREATE TABLE $_draftsTableName (
+        account_scope_id TEXT NOT NULL,
+        work_order_id TEXT NOT NULL,
+        note TEXT NOT NULL,
+        sync_state TEXT NOT NULL,
+        operation_id TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (account_scope_id, work_order_id)
+      )
+    ''');
+    await database.execute('''
+      CREATE TABLE $_outboxTableName (
+        operation_id TEXT PRIMARY KEY,
+        account_scope_id TEXT NOT NULL,
+        work_order_id TEXT NOT NULL,
+        operation_type TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        status TEXT NOT NULL,
+        attempt_count INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+      )
+    ''');
+    await database.execute('''
+      CREATE INDEX outbox_scope_status_created
+      ON $_outboxTableName (account_scope_id, status, created_at)
+    ''');
+    await database.execute('''
+      CREATE UNIQUE INDEX outbox_one_pending_note_per_work_order
+      ON $_outboxTableName (account_scope_id, work_order_id, operation_type)
+      WHERE status = 'pending' AND operation_type = 'save_note'
+    ''');
   }
 
   static WorkOrder _workOrderFromRow(Map<String, Object?> row) {
@@ -151,10 +298,65 @@ class SqliteWorkOrdersRepository implements WorkOrdersRepository {
     );
   }
 
+  static WorkOrderDraft _draftFromRow(Map<String, Object?> row) {
+    final syncStateName = row['sync_state']! as String;
+    final syncState = DraftSyncState.values.firstWhere(
+      (value) => value.name == syncStateName,
+      orElse: () => throw FormatException(
+        'Unsupported work-order draft state: $syncStateName',
+      ),
+    );
+
+    return WorkOrderDraft(
+      workOrderId: row['work_order_id']! as String,
+      note: row['note']! as String,
+      operationId: row['operation_id']! as String,
+      syncState: syncState,
+      updatedAt: DateTime.fromMillisecondsSinceEpoch(
+        row['updated_at']! as int,
+        isUtc: true,
+      ),
+    );
+  }
+
+  static PendingWorkOrderOperation _pendingOperationFromRow(
+    Map<String, Object?> row,
+  ) {
+    final decodedPayload = jsonDecode(row['payload_json']! as String);
+    if (decodedPayload is! Map<String, dynamic> ||
+        decodedPayload['note'] is! String) {
+      throw const FormatException('Unsupported work-order outbox payload.');
+    }
+
+    return PendingWorkOrderOperation(
+      operationId: row['operation_id']! as String,
+      workOrderId: row['work_order_id']! as String,
+      note: decodedPayload['note']! as String,
+      attemptCount: row['attempt_count']! as int,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(
+        row['created_at']! as int,
+        isUtc: true,
+      ),
+    );
+  }
+
   static Map<String, Object?> _rowFromWorkOrder(WorkOrder workOrder) => {
     'id': workOrder.id,
     'title': workOrder.title,
     'site': workOrder.site,
     'status': workOrder.status.name,
   };
+}
+
+String _generateOperationId() {
+  final random = Random.secure();
+  final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+  bytes[6] = (bytes[6] & 0x0F) | 0x40;
+  bytes[8] = (bytes[8] & 0x3F) | 0x80;
+  final hex = bytes
+      .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+      .join();
+  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+      '${hex.substring(12, 16)}-${hex.substring(16, 20)}-'
+      '${hex.substring(20)}';
 }

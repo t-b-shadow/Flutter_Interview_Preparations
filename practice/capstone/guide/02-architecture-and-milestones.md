@@ -26,7 +26,7 @@ state, accepted submissions, idempotency, conflict/version semantics, and upload
 acceptance.
 ```
 
-Milestone 1 started with a model, two screens, and synthetic data. Milestone 2 added a repository contract and injectable state loading. Milestone 3 adds a SQLite-backed local cache. Add further layers only when a real behavior needs them; do not create unused abstractions just to match the diagram.
+Milestone 1 started with a model, two screens, and synthetic data. Milestone 2 added a repository contract and injectable state loading. Milestone 3 added a SQLite-backed local cache. Milestone 4 is incrementally adding durable user drafts and an outbox; checklist editing and network delivery are not complete yet. Add further layers only when a real behavior needs them; do not create unused abstractions just to match the diagram.
 
 ## 2. Data and state ownership
 
@@ -44,9 +44,17 @@ The capstone uses `sqflite` for the mobile SQLite store and `sqflite_common_ffi`
 
 The `work_orders` table is keyed by `(account_scope_id, id)` and stores the synthetic record fields, stable list position, and cache timestamp. Reads and snapshot replacement are always filtered by the repository's account scope. Snapshot replacement uses a transaction so readers do not observe a partially replaced list.
 
-Schema version 2 adds `cached_at`; the migration from version 1 preserves existing work orders and gives legacy rows a default timestamp. Downgrades fail rather than deleting local data. Tests exercise persistence across repository reopen, scope isolation, and the v1-to-v2 migration.
+Schema version 2 added `cached_at`; schema version 3 adds `work_order_drafts` and `outbox`. Migrations from version 1 add both changes in order while preserving existing work orders. Downgrades fail rather than deleting local data. Tests exercise persistence across repository reopen, account-scope isolation, operation coalescing, and the v1-to-v3 migration.
 
 `main` opens a repository for the fixed demo account and seeds sample rows only when that scope is empty. This is a development bootstrap, not a server refresh policy; remove or replace it when remote data is introduced. The current repository returns local rows but does not yet expose freshness metadata or fetch from a backend.
+
+### Milestone 4 local note/outbox decision
+
+A note draft and its outbox operation are written in one SQLite transaction. The outbox operation receives a random UUID-style logical ID once; repeated saves of the same still-pending note update its payload while keeping the same ID. A partial unique index prevents more than one pending `save_note` operation per account/work-order. This coalescing rule is specific to a draft's desired final note, not a general policy for append-only events such as comments.
+
+The UI reports **Saved on this device · waiting to sync** only after the transaction succeeds. No code currently sends the outbox to a server, increments attempts, or marks a remote conflict. The identifier is ready to be sent as an idempotency key, but server-side deduplication is not implemented or guaranteed. Checklist operations and conflict/reassignment handling remain future work.
+
+Notes are synthetic in this capstone. This SQLite implementation does not encrypt note content; production work must define data classification, platform-protected storage/encryption, retention, sign-out cleanup, and support/export policy before storing sensitive field notes.
 
 ## 3. Read path and write path
 
@@ -65,15 +73,21 @@ Schema version 2 adds `cached_at`; the migration from version 1 preserves existi
 4. Validated records and cursor/version are committed transactionally to the local store without deleting pending user operations.
 5. Database changes update feature state; refresh errors preserve useful cached content and offer retry.
 
-### Write path (future milestone)
+### Current local note-write path
 
-1. User edits a draft; validation runs locally for immediate feedback.
-2. A transaction persists the draft and operation identity before presenting it as saved.
-3. UI labels it pending/waiting; it does not label it accepted.
-4. Sync coordinator submits an eligible operation with a stable idempotency/operation key and current account scope.
-5. Confirmed acceptance maps local IDs to canonical server IDs and updates local state atomically.
-6. Timeout/unknown outcome is reconciled using the same logical operation identity before retrying.
-7. Rejection/conflict preserves user work and exposes a product-defined safe next step.
+1. The detail screen loads a draft scoped to its repository account and work-order ID.
+2. The user edits the note and explicitly saves it.
+3. One transaction writes the draft and a `pending` outbox record. If a pending note operation already exists for that work order, its payload is replaced while the original operation ID and creation time are retained.
+4. Only after the transaction commits does the UI show the local-saved/pending state.
+5. The outbox is queryable by account scope, status, and creation order. No sender or network retry is present yet.
+
+### Planned remote write path
+
+1. A sync coordinator selects eligible operations for the authenticated account.
+2. It submits the stable operation ID as an idempotency key and records the attempt/result.
+3. Confirmed acceptance updates local sync state atomically.
+4. Timeout/unknown outcome is reconciled using the same logical operation identity before retrying.
+5. Rejection/conflict preserves user work and exposes a product-defined safe next step.
 
 ## 4. Error and offline strategy
 
@@ -98,10 +112,10 @@ Operating-system background execution is best-effort and platform-controlled. De
 
 ### Repository/database tests
 
-- **Implemented:** persistence across repository reopen, account-scope isolation, and v1-to-v2 schema migration preserving cached records.
+- **Implemented:** persistence across repository reopen, account-scope isolation, v1-to-v3 schema migration preserving cached records, and atomic note-draft/outbox coalescing across reopen.
 - **Future:** cache-first remote refresh with cached data retained on refresh failure.
-- **Future:** atomic draft/outbox persistence and process-restart recovery.
-- **Future:** cursor update only after data commit.
+- **Future:** delivery attempts, server idempotency/reconciliation, conflict transitions, and checklist commands.
+- **Future:** cursor update only after remote data commit.
 - Migration from each supported schema; migration failure must not silently erase user data.
 - Account/tenant scoping and sign-out policy (authentication/sign-out behavior is not implemented yet).
 
