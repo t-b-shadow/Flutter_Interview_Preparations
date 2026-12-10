@@ -87,6 +87,9 @@ The capstone focuses on mobile-client responsibilities and the contracts it need
 - Protected work-order data is scoped to the authenticated account and tenant.
 - Sign-out/account switch has an explicit policy for cached content and pending operations.
 - A pending action must never be sent using a different account's credentials.
+- Incoming work-order links are treated as untrusted identifiers: validate the route shape, resolve only through the active account's repository, and show a generic unavailable result when the record is absent or unauthorized.
+
+**Milestone 6 client slice:** an in-memory demo session switcher constructs and disposes account-scoped repository/file services; it demonstrates isolation but is not authentication. A `fieldops:/work-orders/{id}` custom URI is parsed strictly and resolves only within the active repository. App UI is obscured when lifecycle is not resumed, and the existing foreground retry timer is canceled while backgrounded. The code does not claim OS background execution, cryptographic screen capture prevention, or identity-provider authorization.
 
 ## 5. Quality attributes and measurable goals
 
@@ -145,7 +148,25 @@ Not yet accepted as production behavior:
 - App-support sandbox storage is not encryption. Define key management, retention, sign-out/account-switch cleanup, and remote deletion semantics.
 - OS background upload scheduling, real permission denial behavior, platform lifecycle recovery, and Android/iOS device/emulator checks remain open.
 
-## 9. First-slice acceptance criteria (Milestone 1)
+## 9. Milestone 6 client-slice evidence and remaining acceptance
+
+Implemented and locally verified:
+
+- The demo account chooser rebuilds the app with a newly opened account-scoped repository and attachment directory. The prior service scope is disposed after the old UI is removed; signing out does not silently delete local drafts or photos.
+- The `fieldops:` work-order route parser rejects unsupported schemes, extra path segments, query/fragment data, malformed IDs, and authority-style path tricks. A valid route resolves only against the active repository; missing/unassigned work orders render a generic unavailable state.
+- Android and iOS declare the custom `fieldops` scheme. These declarations are not verified universal links and still require device validation.
+- The root app hides visible content and excludes its semantics while inactive, then restores the screen on resume. This is a UI privacy measure, not a secure-window or screenshot guarantee.
+- Widget tests cover account switching/disposal, safe and unavailable deep links, lifecycle hide/restore, and large text scaling.
+
+Not yet accepted as production behavior:
+
+- Demo account selection is not user authentication; no identity provider, token refresh, authorization enforcement, or account-bound transport is configured.
+- Local data is retained on sign-out under its account scope. Define policy for revocation, device loss, deletion, retention, encryption, and pending work before real user data is stored.
+- Custom schemes can be claimed by other apps. Use verified platform links where product requirements need domain ownership, and still authorize every target on the server.
+- Android/iOS cold/warm link delivery, process death, permission flows, screen-reader behavior on devices, and lifecycle/background task scheduling need device QA. Background execution remains best-effort.
+- UI copy remains English-only; extracted localization resources, translation, RTL review, and locale-specific formatting are future work.
+
+## 10. First-slice acceptance criteria (Milestone 1)
 
 The current first slice is deliberately narrower than the full product:
 

@@ -68,6 +68,14 @@ The current five-photo and 10 MiB limits are client policy, not a security bound
 
 `ResumableAttachmentUploadCoordinator` persists each server-acknowledged offset, obtains the authoritative server offset before resuming an existing session, and records the remote ID only after completion. The HTTP adapter requires an injected access-token provider, HTTPS except on loopback for tests, and a bounded JSON response; its contract is synthetic. The manual UI action appears only when an upload coordinator is injected. The default demo does not inject one or any credentials, so it stores photos locally and makes no upload claim. A local upload completion would still not mean the work order itself was accepted. Server support for idempotent session creation/completion, concurrent range handling, expiry, checksum verification, cancellation/deletion, and authorization must be agreed and tested before production integration.
 
+### Milestone 6 session, navigation, and lifecycle decisions
+
+`DemoSessionShell` is a UI/composition boundary, not an authentication implementation. It opens a fresh service scope for a selected synthetic account and disposes the old repository after removing its UI. The SQLite repository and attachment storage receive the same account scope ID. Sign-out only drops the in-memory demo session; cached work, pending outbox entries, and photos remain partitioned under that account. No sync/upload transport is injected, so this milestone cannot send data. A production session provider must own credential lifecycle and authorize every operation; token acquisition must be bound to the same immutable account/tenant identity as the repository, and stale in-flight work must be canceled or quarantined during account changes.
+
+`WorkOrderDeepLink` accepts only the `fieldops:` scheme or a Flutter route path with exactly `/work-orders/{safe-id}`. It rejects query/fragment data, unsupported schemes, malformed IDs, and additional path components. Resolution goes through the current account's assigned-work-order repository; absence and authorization denial share a generic unavailable screen. Android/iOS register the custom scheme only. Custom schemes are not domain-verified and may be claimed by another app; they are routing hints, never authorization. If verified web links are required, configure associated domains/app links and still perform server authorization after opening.
+
+The root privacy shield covers the UI and excludes its semantics whenever the lifecycle is not `resumed`; the work-order screen also cancels its foreground retry timer while backgrounded and may schedule it after resume. This reduces app-switcher exposure but does not prevent screenshots, guarantee delivery, or replace platform secure-window controls. The OS can terminate the process at any point, so durable state must remain in the repositories and every resume path should reload/reconcile it. The current UI is English-only; translation catalogs, RTL review, and locale-aware formatting remain required before claiming localization support.
+
 ## 3. Read path and write path
 
 ### Current local read path
@@ -144,7 +152,9 @@ Operating-system background execution is best-effort and platform-controlled. De
 - **Future:** cursor update only after remote data commit.
 - Migration coverage currently includes v1-to-current (including creation of the v9 attachment table) and v5 checklist migration. Add focused fixtures for each schema boundary as migrations evolve; migration failure must not silently erase user data.
 - **Implemented locally:** attachment file copy, account-scoped metadata, cancellation and orphan cleanup, limits, resumable offset recovery, and loopback HTTP contract tests. No real upload backend, credentials, background upload scheduler, or real platform permission/device flow is configured.
-- Account/tenant scoping is present for the demo repository and file directory, but authenticated session switching and sign-out cleanup are not implemented. Application-support storage is not encryption; test on-device lifecycle, backup policy, key management, retention, and remote deletion before production.
+- **Implemented locally:** demo session switching with scoped service disposal, strict custom-scheme/path parsing, active-account link resolution, lifecycle UI masking, and large-text/session widget coverage. This is not a real identity provider; no account-bound transport is configured, and no cached data is purged at sign-out.
+- Application-support storage is not encryption; test on-device lifecycle, backup policy, key management, retention, and remote deletion before production.
+- UI copy is currently English-only; translated resources, RTL, locale-aware formatting, and device screen-reader review remain open.
 
 ### Widget tests
 
@@ -219,7 +229,7 @@ The generated app currently has only the default single flavor and no release au
 | 3 — Local reads        | Local persistence, cache-first read, migration versioning                          | Repository tests prove restart and migration behavior                                                                                |
 | 4 — Offline writes     | Draft/outbox, stable operation identity, sync/reconcile                            | Deterministic tests for retries, unknown outcomes, process restart, conflicts                                                        |
 | 5 — Attachments        | Picker/local file lifecycle, scoped metadata, resumable upload boundary            | Local tests cover cancellation, interruption, cleanup, account scope and contract; real permission/backend/device checks remain open |
-| 6 — Auth/lifecycle     | Session boundaries, account switching, links, resume behavior                      | Tests prove no cross-account send; platform-specific flows reviewed                                                                  |
+| 6 — Auth/lifecycle     | Demo session boundary, safe links, lifecycle/privacy and accessibility review      | Tests cover scope switch/disposal, link allowlist, inactive masking and large text; real auth and device review remain open          |
 | 7 — Quality/operations | CI, contract/integration tests, privacy review, telemetry/runbook                  | Release checks and incident drill are reproducible                                                                                   |
 | 8 — Senior review      | ADRs, trade-off review, performance/accessibility/security checks                  | Candidate can defend decisions, limits, and rollout/recovery plan                                                                    |
 

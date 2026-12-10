@@ -19,6 +19,8 @@ class WorkOrdersScreen extends StatefulWidget {
     this.syncCoordinator,
     this.attachmentService,
     this.attachmentUploadCoordinator,
+    this.accountLabel,
+    this.onSignOut,
     super.key,
   });
 
@@ -26,6 +28,8 @@ class WorkOrdersScreen extends StatefulWidget {
   final WorkOrderSyncCoordinator? syncCoordinator;
   final WorkOrderAttachmentService? attachmentService;
   final ResumableAttachmentUploadCoordinator? attachmentUploadCoordinator;
+  final String? accountLabel;
+  final VoidCallback? onSignOut;
 
   @override
   State<WorkOrdersScreen> createState() => _WorkOrdersScreenState();
@@ -139,21 +143,32 @@ class _WorkOrdersScreenState extends State<WorkOrdersScreen>
     return Scaffold(
       appBar: AppBar(
         title: const Text('FieldOps'),
-        actions: syncCoordinator == null
-            ? null
-            : [
-                IconButton(
-                  key: const ValueKey('sync-pending-operations'),
-                  tooltip: 'Sync pending changes',
-                  onPressed: _isSyncing ? null : _syncPendingOperations,
-                  icon: _isSyncing
-                      ? const SizedBox.square(
-                          dimension: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.sync),
+        actions: [
+          if (syncCoordinator != null)
+            IconButton(
+              key: const ValueKey('sync-pending-operations'),
+              tooltip: 'Sync pending changes',
+              onPressed: _isSyncing ? null : _syncPendingOperations,
+              icon: _isSyncing
+                  ? const SizedBox.square(
+                      dimension: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.sync),
+            ),
+          if (widget.onSignOut != null)
+            PopupMenuButton<String>(
+              tooltip: 'Account: ${widget.accountLabel ?? 'current account'}',
+              icon: const Icon(Icons.account_circle_outlined),
+              onSelected: (_) => widget.onSignOut?.call(),
+              itemBuilder: (context) => const [
+                PopupMenuItem(
+                  value: 'switch-account',
+                  child: Text('Switch demo account / sign out'),
                 ),
               ],
+            ),
+        ],
       ),
       body: FutureBuilder<List<WorkOrder>>(
         future: _workOrders,
@@ -1083,6 +1098,64 @@ String _statusLabel(WorkOrderStatus status) => switch (status) {
   WorkOrderStatus.inProgress => 'In progress',
   WorkOrderStatus.submitted => 'Submitted',
 };
+
+class WorkOrderDeepLinkTarget extends StatefulWidget {
+  const WorkOrderDeepLinkTarget({
+    required this.workOrderId,
+    required this.repository,
+    this.attachmentService,
+    super.key,
+  });
+
+  final String workOrderId;
+  final WorkOrdersRepository repository;
+  final WorkOrderAttachmentService? attachmentService;
+
+  @override
+  State<WorkOrderDeepLinkTarget> createState() =>
+      _WorkOrderDeepLinkTargetState();
+}
+
+class _WorkOrderDeepLinkTargetState extends State<WorkOrderDeepLinkTarget> {
+  late Future<List<WorkOrder>> _workOrders;
+
+  @override
+  void initState() {
+    super.initState();
+    _workOrders = widget.repository.getAssignedWorkOrders();
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<List<WorkOrder>>(
+    future: _workOrders,
+    builder: (context, snapshot) {
+      if (snapshot.connectionState == ConnectionState.waiting) {
+        return const Scaffold(
+          body: Center(
+            child: CircularProgressIndicator(
+              semanticsLabel: 'Opening work order',
+            ),
+          ),
+        );
+      }
+      final workOrders = snapshot.data;
+      final workOrder = workOrders
+          ?.where((item) => item.id == widget.workOrderId)
+          .firstOrNull;
+      if (snapshot.hasError || workOrder == null) {
+        return Scaffold(
+          appBar: AppBar(title: const Text('Work order')),
+          body: const Center(child: Text('Work order unavailable.')),
+        );
+      }
+      return WorkOrderDetailScreen(
+        workOrder: workOrder,
+        repository: widget.repository,
+        attachmentService: widget.attachmentService,
+      );
+    },
+  );
+}
 
 String _syncMessage(WorkOrderSyncRunReport report) {
   if (report.skippedBecauseAlreadyRunning) return 'Sync is already running.';

@@ -384,4 +384,5 @@ Not every section needs equal length. Avoid repeating material; cross-link to th
 - [x] Add explicit checklist conflict choices, authoritative server-value reconciliation, and protection against stale in-flight outcomes.
 - [x] Exercise idempotency replay and sync conflict payloads against a local HTTP test service.
 - [x] Implement the Milestone 5 client slice: account-scoped photo storage/metadata, attachment UI, resumable upload coordinator, and local contract tests (SQLite schema v9).
-- [ ] Verify real backend/auth and upload contracts; define encrypted storage/key lifecycle, retention and background policy; validate plugin permissions and recovery on Android/iOS devices; complete Milestones 6–8 and final SDK/reference review.
+- [x] Implement the Milestone 6 client slice: demo session/account switching, scoped service disposal, strict deep links, lifecycle privacy masking, and accessibility/text-scale tests.
+- [ ] Integrate real authentication/backend contracts; define encrypted storage/key lifecycle, retention and background policy; add translated localization resources; validate plugin, deep-link, permission, and lifecycle behavior on Android/iOS devices; complete Milestones 7–8 and final SDK/reference review.
