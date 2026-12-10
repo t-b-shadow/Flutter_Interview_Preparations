@@ -13,15 +13,15 @@ This collection turns the topic banks into timed practice sessions. Use a timer,
 
 ## Round sequence
 
-| Round                                             | Focus                                                                                    |      Time | Status    |
-| ------------------------------------------------- | ---------------------------------------------------------------------------------------- | --------: | --------- |
-| [01 — Technical screen](01-technical-screen.md)   | Project discussion, Dart/Flutter fundamentals, debugging judgment, concise communication |    45 min | Available |
-| [02 — Dart live coding](02-dart-live-coding.md)   | Clarification, implementation, edge cases, complexity, tests                             |    50 min | Available |
-| [03 — Flutter deep dive](03-flutter-deep-dive.md) | Widget/lifecycle/rendering, state, performance, follow-ups                               |    55 min | Available |
-| 04 — Debugging and code review                    | Diagnose a defect, review a diff, propose safe tests/fix                                 | 45–60 min | Planned   |
-| 05 — Architecture and mobile system design        | Requirements, data flow, failure modes, trade-offs, rollout                              | 45–60 min | Planned   |
-| 06 — Production incident                          | Triage, containment, communication, mitigation, learning                                 |    45 min | Planned   |
-| 07 — Behavioral and leadership                    | Truthful STAR+R stories, influence, conflict, mentoring                                  |    45 min | Planned   |
+| Round                                                                              | Focus                                                                                    |   Time | Status    |
+| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | -----: | --------- |
+| [01 — Technical screen](01-technical-screen.md)                                    | Project discussion, Dart/Flutter fundamentals, debugging judgment, concise communication | 45 min | Available |
+| [02 — Dart live coding](02-dart-live-coding.md)                                    | Clarification, implementation, edge cases, complexity, tests                             | 50 min | Available |
+| [03 — Flutter deep dive](03-flutter-deep-dive.md)                                  | Widget/lifecycle/rendering, state, performance, follow-ups                               | 55 min | Available |
+| [04 — Debugging and code review](04-debugging-and-code-review.md)                  | Diagnose a defect, review a diff, propose safe tests/fix                                 | 55 min | Available |
+| [05 — Architecture and mobile system design](05-architecture-and-system-design.md) | Requirements, data flow, failure modes, trade-offs, rollout                              | 60 min | Available |
+| 06 — Production incident                                                           | Triage, containment, communication, mitigation, learning                                 | 45 min | Planned   |
+| 07 — Behavioral and leadership                                                     | Truthful STAR+R stories, influence, conflict, mentoring                                  | 45 min | Planned   |
 
 The related question collections are available in the [interview practice index](../README.md). Use topic questions for follow-up practice, not as a script to recite.
 
@@ -61,8 +61,8 @@ Next practice date:
 - [x] Add the technical-screen round.
 - [x] Add the first Dart live-coding round.
 - [x] Add the Flutter deep-dive round.
-- [ ] Add the debugging/code-review round.
-- [ ] Add the architecture/system-design round.
+- [x] Add the debugging/code-review round.
+- [x] Add the architecture/system-design round.
 - [ ] Add the production-incident round.
 - [ ] Add the behavioral/leadership round.
 - [ ] Add integrated mock loops and weak-area remediation plans.

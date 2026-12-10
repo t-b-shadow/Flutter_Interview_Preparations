@@ -366,5 +366,7 @@ Not every section needs equal length. Avoid repeating material; cross-link to th
 - [x] Add the technical-screen round.
 - [x] Add the first Dart live-coding round.
 - [x] Add the Flutter deep-dive round.
+- [x] Add the debugging/code-review round.
+- [x] Add the architecture/system-design round.
 - [ ] Complete the remaining timed rounds and integrated mock loops.
 - [ ] Verify examples against a declared Flutter/Dart SDK and re-review references.
