@@ -26,7 +26,7 @@ state, accepted submissions, idempotency, conflict/version semantics, and upload
 acceptance.
 ```
 
-The first milestone intentionally starts with a model, two screens, and sample data. Add application/data layers when a real behavior needs them; do not create unused abstractions just to match the diagram.
+Milestone 1 started with a model, two screens, and synthetic data. Milestone 2 added a repository contract and injectable state loading. Milestone 3 adds a SQLite-backed local cache. Add further layers only when a real behavior needs them; do not create unused abstractions just to match the diagram.
 
 ## 2. Data and state ownership
 
@@ -38,15 +38,32 @@ The first milestone intentionally starts with a model, two screens, and sample d
 
 A feature UI should express user intent and render state. It should not own HTTP retry semantics, database transactions, or identity policy directly.
 
+### Milestone 3 persistence decision
+
+The capstone uses `sqflite` for the mobile SQLite store and `sqflite_common_ffi` for host-side database tests. This keeps persistence local and testable without adding code generation or a server dependency. Revisit the choice if schema complexity, query volume, or team standards justify a typed database such as Drift.
+
+The `work_orders` table is keyed by `(account_scope_id, id)` and stores the synthetic record fields, stable list position, and cache timestamp. Reads and snapshot replacement are always filtered by the repository's account scope. Snapshot replacement uses a transaction so readers do not observe a partially replaced list.
+
+Schema version 2 adds `cached_at`; the migration from version 1 preserves existing work orders and gives legacy rows a default timestamp. Downgrades fail rather than deleting local data. Tests exercise persistence across repository reopen, scope isolation, and the v1-to-v2 migration.
+
+`main` opens a repository for the fixed demo account and seeds sample rows only when that scope is empty. This is a development bootstrap, not a server refresh policy; remove or replace it when remote data is introduced. The current repository returns local rows but does not yet expose freshness metadata or fetch from a backend.
+
 ## 3. Read path and write path
 
-### Read path (future milestone)
+### Current local read path
 
-1. Feature requests work orders for the active account/tenant.
-2. Repository emits/returns locally cached data promptly with freshness metadata.
+1. The app opens the local database before constructing the root widget.
+2. A demo-only bootstrap inserts synthetic sample work orders once for the demo scope if it has no cached rows.
+3. The screen requests work orders from the repository; the repository selects only rows for its configured account scope and orders them by stored position.
+4. The UI renders loading, empty, error/retry, or data state. It never displays a raw storage exception.
+
+### Planned remote cache-refresh path
+
+1. Feature requests work orders for the authenticated account/tenant.
+2. Repository returns local rows promptly with explicit freshness metadata.
 3. A remote refresh fetches an incremental page or snapshot from the API.
-4. Validated records and cursor/version are committed transactionally to the local store.
-5. Database changes update the feature state; refresh errors preserve useful cached content and offer retry.
+4. Validated records and cursor/version are committed transactionally to the local store without deleting pending user operations.
+5. Database changes update feature state; refresh errors preserve useful cached content and offer retry.
 
 ### Write path (future milestone)
 
@@ -81,11 +98,12 @@ Operating-system background execution is best-effort and platform-controlled. De
 
 ### Repository/database tests
 
-- Cache-first read and refresh failure with cached data retained.
-- Atomic draft/outbox persistence and process-restart recovery.
-- Cursor update only after data commit.
-- Migration from each supported schema; migration failure does not silently erase user data.
-- Account/tenant scoping and sign-out policy.
+- **Implemented:** persistence across repository reopen, account-scope isolation, and v1-to-v2 schema migration preserving cached records.
+- **Future:** cache-first remote refresh with cached data retained on refresh failure.
+- **Future:** atomic draft/outbox persistence and process-restart recovery.
+- **Future:** cursor update only after data commit.
+- Migration from each supported schema; migration failure must not silently erase user data.
+- Account/tenant scoping and sign-out policy (authentication/sign-out behavior is not implemented yet).
 
 ### Widget tests
 
@@ -152,17 +170,17 @@ The generated app currently has only the default single flavor and no release au
 
 ## 10. Milestones and exit criteria
 
-| Milestone | Deliverable | Exit evidence |
-|---|---|---|
-| 0 — Brief | Product scope, acceptance criteria, risks, architecture hypothesis | Requirements and non-goals reviewed; unresolved questions listed |
-| 1 — UI slice | App shell, work-order list/detail, synthetic data | `flutter analyze` and widget tests pass; accessibility smoke review |
-| 2 — State boundaries | Domain types, repository interface, fake implementation, loading/empty/error/retry | Unit/widget tests cover state transitions; UI independent of transport |
-| 3 — Local reads | Local persistence, cache-first read, migration versioning | Repository tests prove restart and migration behavior |
-| 4 — Offline writes | Draft/outbox, stable operation identity, sync/reconcile | Deterministic tests for retries, unknown outcomes, process restart, conflicts |
-| 5 — Attachments | Permission flow, local file lifecycle, resumable upload boundary | Tests cover denial, interruption, cleanup, account scope, upload/submit distinction |
-| 6 — Auth/lifecycle | Session boundaries, account switching, links, resume behavior | Tests prove no cross-account send; platform-specific flows reviewed |
-| 7 — Quality/operations | CI, contract/integration tests, privacy review, telemetry/runbook | Release checks and incident drill are reproducible |
-| 8 — Senior review | ADRs, trade-off review, performance/accessibility/security checks | Candidate can defend decisions, limits, and rollout/recovery plan |
+| Milestone              | Deliverable                                                                        | Exit evidence                                                                       |
+| ---------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| 0 — Brief              | Product scope, acceptance criteria, risks, architecture hypothesis                 | Requirements and non-goals reviewed; unresolved questions listed                    |
+| 1 — UI slice           | App shell, work-order list/detail, synthetic data                                  | `flutter analyze` and widget tests pass; accessibility smoke review                 |
+| 2 — State boundaries   | Domain types, repository interface, fake implementation, loading/empty/error/retry | Unit/widget tests cover state transitions; UI independent of transport              |
+| 3 — Local reads        | Local persistence, cache-first read, migration versioning                          | Repository tests prove restart and migration behavior                               |
+| 4 — Offline writes     | Draft/outbox, stable operation identity, sync/reconcile                            | Deterministic tests for retries, unknown outcomes, process restart, conflicts       |
+| 5 — Attachments        | Permission flow, local file lifecycle, resumable upload boundary                   | Tests cover denial, interruption, cleanup, account scope, upload/submit distinction |
+| 6 — Auth/lifecycle     | Session boundaries, account switching, links, resume behavior                      | Tests prove no cross-account send; platform-specific flows reviewed                 |
+| 7 — Quality/operations | CI, contract/integration tests, privacy review, telemetry/runbook                  | Release checks and incident drill are reproducible                                  |
+| 8 — Senior review      | ADRs, trade-off review, performance/accessibility/security checks                  | Candidate can defend decisions, limits, and rollout/recovery plan                   |
 
 ## 11. Decision log template
 

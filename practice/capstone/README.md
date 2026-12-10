@@ -9,9 +9,10 @@ This is a learning project, not a production-ready field-service product. The ca
 - **Milestone 0 — Product and architecture brief:** documented.
 - **Milestone 1 — Flutter app shell and work-order list/detail slice:** implemented with in-memory sample data; `flutter analyze` and widget tests pass.
 - **Milestone 2 — Repository boundary and screen states:** implemented with an injectable demo repository; loading, empty, error, retry, and data states have widget coverage.
-- **Not implemented yet:** authentication, remote APIs, persistence, offline queue/sync, photo handling, notifications, production telemetry, signing, and deployment.
+- **Milestone 3 — SQLite cache and schema migration:** implemented with account-scoped reads/writes, a versioned migration, and persistence/isolation tests.
+- **Not implemented yet:** authentication, remote APIs/cache refresh, offline queue/sync, photo handling, notifications, production telemetry, signing, and deployment.
 
-The current app must not be presented as having real offline support or persistence. Its work orders are demonstration data held in memory.
+The app persists synthetic demonstration work orders in a local SQLite cache, but it has no remote API, authentication, user-created offline drafts, outbox, or synchronization. Do not present the sample data as production or user data.
 
 ## Start the app
 
@@ -42,9 +43,9 @@ The project was scaffolded with Flutter **3.47.8** and Dart **3.13.7** in the pr
 | Milestone | Scope                                                                                                              | Status   |
 | --------- | ------------------------------------------------------------------------------------------------------------------ | -------- |
 | 0         | Product brief, scope, risks, and architecture plan                                                                 | Complete |
-| 1         | App shell, accessible work-order list, and detail route using fake in-memory data                                  | Complete |
+| 1         | App shell, accessible work-order list, and detail route using synthetic work-order data                            | Complete |
 | 2         | Repository contract, demo implementation, loading/empty/error/retry states                                         | Complete |
-| 3         | Local persistence, schema/version strategy, cache-first reads                                                      | Planned  |
+| 3         | SQLite local cache, account scoping, schema versioning/migration, persistent reads                                 | Complete |
 | 4         | Durable offline checklist/note commands, outbox, idempotency, sync and conflict states                             | Planned  |
 | 5         | Photo capture/selection, protected local lifecycle, resumable upload design and tests                              | Planned  |
 | 6         | Authentication/session boundaries, deep links, lifecycle/background constraints, accessibility/localization review | Planned  |

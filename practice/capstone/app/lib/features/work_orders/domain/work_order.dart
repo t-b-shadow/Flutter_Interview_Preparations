@@ -12,6 +12,18 @@ class WorkOrder {
   final String title;
   final String site;
   final WorkOrderStatus status;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WorkOrder &&
+          id == other.id &&
+          title == other.title &&
+          site == other.site &&
+          status == other.status;
+
+  @override
+  int get hashCode => Object.hash(id, title, site, status);
 }
 
 const sampleWorkOrders = <WorkOrder>[

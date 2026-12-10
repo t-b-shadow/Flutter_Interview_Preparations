@@ -373,4 +373,5 @@ Not every section needs equal length. Avoid repeating material; cross-link to th
 - [x] Complete all seven timed rounds and add integrated mock loops with weak-area remediation.
 - [x] Start the FieldOps capstone with a product brief, architecture/milestones, Android/iOS scaffold, and tested first UI slice.
 - [x] Add the FieldOps repository boundary, demo implementation, and loading/empty/error/retry states with widget tests.
+- [x] Add the FieldOps SQLite cache, account-scoped repository, and v1-to-v2 schema migration with persistence tests.
 - [ ] Add the remaining capstone milestones and complete final SDK/reference review.

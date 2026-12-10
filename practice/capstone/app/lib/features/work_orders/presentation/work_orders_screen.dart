@@ -85,7 +85,7 @@ class _WorkOrdersErrorState extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             const Text(
-              'Check your connection and try again.',
+              'Please try again. If the problem continues, contact support.',
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 16),
