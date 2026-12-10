@@ -4,25 +4,31 @@ import 'dart:math';
 
 import 'package:sqflite/sqflite.dart' as sqflite;
 
+import '../../attachments/attachment.dart';
+import '../../attachments/attachment_store.dart';
 import '../domain/work_order.dart';
 import '../domain/work_order_draft.dart';
 import '../domain/work_order_sync.dart';
 import '../domain/work_orders_repository.dart';
 
 class SqliteWorkOrdersRepository
-    implements WorkOrdersRepository, WorkOrderSyncStore {
+    implements
+        WorkOrdersRepository,
+        WorkOrderSyncStore,
+        WorkOrderAttachmentStore {
   SqliteWorkOrdersRepository._({
     required this._database,
     required this._accountScopeId,
     required this._operationIdFactory,
   });
 
-  static const int schemaVersion = 8;
+  static const int schemaVersion = 9;
   static const String _tableName = 'work_orders';
   static const String _draftsTableName = 'work_order_drafts';
   static const String _checklistAnswersTableName = 'checklist_answers';
   static const String _outboxTableName = 'outbox';
   static const String _syncLeasesTableName = 'sync_leases';
+  static const String _attachmentsTableName = 'work_order_attachments';
 
   final sqflite.Database _database;
   final String _accountScopeId;
@@ -289,6 +295,91 @@ class SqliteWorkOrdersRepository
         syncState: WorkOrderSyncState.pendingSync,
       );
     });
+  }
+
+  @override
+  Future<List<WorkOrderAttachment>> getAttachments(String workOrderId) async {
+    final rows = await _database.query(
+      _attachmentsTableName,
+      where: 'account_scope_id = ? AND work_order_id = ?',
+      whereArgs: [_accountScopeId, workOrderId],
+      orderBy: 'created_at ASC, id ASC',
+    );
+    return rows.map(_attachmentFromRow).toList(growable: false);
+  }
+
+  @override
+  Future<List<WorkOrderAttachment>> getAllAttachments() async {
+    final rows = await _database.query(
+      _attachmentsTableName,
+      where: 'account_scope_id = ?',
+      whereArgs: [_accountScopeId],
+      orderBy: 'created_at ASC, id ASC',
+    );
+    return rows.map(_attachmentFromRow).toList(growable: false);
+  }
+
+  @override
+  Future<WorkOrderAttachment?> getAttachment(String attachmentId) async {
+    final rows = await _database.query(
+      _attachmentsTableName,
+      where: 'account_scope_id = ? AND id = ?',
+      whereArgs: [_accountScopeId, attachmentId],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : _attachmentFromRow(rows.single);
+  }
+
+  @override
+  Future<void> insertAttachment(WorkOrderAttachment attachment) async {
+    _validateIdentifier(attachment.id, 'attachment.id');
+    _validateIdentifier(attachment.workOrderId, 'attachment.workOrderId');
+    if (attachment.sizeBytes <= 0 ||
+        attachment.uploadedBytes < 0 ||
+        attachment.uploadedBytes > attachment.sizeBytes) {
+      throw ArgumentError('Attachment byte counts are invalid.');
+    }
+    await _database.insert(_attachmentsTableName, {
+      'account_scope_id': _accountScopeId,
+      ..._attachmentValues(attachment),
+    });
+  }
+
+  @override
+  Future<void> updateAttachment(WorkOrderAttachment attachment) async {
+    _validateIdentifier(attachment.id, 'attachment.id');
+    if (attachment.uploadedBytes < 0 ||
+        attachment.uploadedBytes > attachment.sizeBytes) {
+      throw ArgumentError('Attachment byte counts are invalid.');
+    }
+    final changedRows = await _database.update(
+      _attachmentsTableName,
+      _attachmentValues(attachment),
+      where: 'account_scope_id = ? AND id = ?',
+      whereArgs: [_accountScopeId, attachment.id],
+    );
+    if (changedRows != 1) {
+      throw StateError('The attachment is no longer available.');
+    }
+  }
+
+  @override
+  Future<void> deleteAttachment(String attachmentId) async {
+    _validateIdentifier(attachmentId, 'attachmentId');
+    await _database.delete(
+      _attachmentsTableName,
+      where: 'account_scope_id = ? AND id = ?',
+      whereArgs: [_accountScopeId, attachmentId],
+    );
+  }
+
+  @override
+  Future<void> clearAttachments() async {
+    await _database.delete(
+      _attachmentsTableName,
+      where: 'account_scope_id = ?',
+      whereArgs: [_accountScopeId],
+    );
   }
 
   @override
@@ -637,6 +728,7 @@ class SqliteWorkOrdersRepository
       includeSyncOutcome: true,
     );
     await _createSyncLeasesTable(database);
+    await _createAttachmentsTable(database);
   }
 
   static Future<void> _onUpgrade(
@@ -699,6 +791,9 @@ class SqliteWorkOrdersRepository
         CHECK (server_is_complete IS NULL OR server_is_complete IN (0, 1))
       ''');
     }
+    if (oldVersion < 9 && newVersion >= 9) {
+      await _createAttachmentsTable(database);
+    }
   }
 
   static Future<void> _createDraftTables(
@@ -754,6 +849,33 @@ class SqliteWorkOrdersRepository
     }
   }
 
+  static Future<void> _createAttachmentsTable(sqflite.Database database) async {
+    await database.execute('''
+      CREATE TABLE $_attachmentsTableName (
+        account_scope_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        work_order_id TEXT NOT NULL,
+        local_path TEXT NOT NULL,
+        content_type TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL CHECK (size_bytes > 0),
+        upload_state TEXT NOT NULL CHECK (
+          upload_state IN ('local', 'uploading', 'uploaded')
+        ),
+        uploaded_bytes INTEGER NOT NULL CHECK (
+          uploaded_bytes >= 0 AND uploaded_bytes <= size_bytes
+        ),
+        created_at INTEGER NOT NULL,
+        upload_session_id TEXT,
+        remote_attachment_id TEXT,
+        PRIMARY KEY (account_scope_id, id)
+      )
+    ''');
+    await database.execute('''
+      CREATE INDEX work_order_attachments_scope_order
+      ON $_attachmentsTableName (account_scope_id, work_order_id, created_at)
+    ''');
+  }
+
   static Future<void> _createSyncLeasesTable(sqflite.Database database) async {
     await database.execute('''
       CREATE TABLE $_syncLeasesTableName (
@@ -781,6 +903,46 @@ class SqliteWorkOrdersRepository
       )
     ''');
   }
+
+  static WorkOrderAttachment _attachmentFromRow(Map<String, Object?> row) {
+    final stateName = row['upload_state']! as String;
+    final uploadState = AttachmentUploadState.values.firstWhere(
+      (value) => value.name == stateName,
+      orElse: () => throw FormatException(
+        'Unsupported attachment upload state: $stateName',
+      ),
+    );
+    return WorkOrderAttachment(
+      id: row['id']! as String,
+      workOrderId: row['work_order_id']! as String,
+      localPath: row['local_path']! as String,
+      contentType: row['content_type']! as String,
+      sizeBytes: row['size_bytes']! as int,
+      uploadState: uploadState,
+      uploadedBytes: row['uploaded_bytes']! as int,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(
+        row['created_at']! as int,
+        isUtc: true,
+      ),
+      uploadSessionId: row['upload_session_id'] as String?,
+      remoteAttachmentId: row['remote_attachment_id'] as String?,
+    );
+  }
+
+  static Map<String, Object?> _attachmentValues(
+    WorkOrderAttachment attachment,
+  ) => {
+    'id': attachment.id,
+    'work_order_id': attachment.workOrderId,
+    'local_path': attachment.localPath,
+    'content_type': attachment.contentType,
+    'size_bytes': attachment.sizeBytes,
+    'upload_state': attachment.uploadState.name,
+    'uploaded_bytes': attachment.uploadedBytes,
+    'created_at': attachment.createdAt.toUtc().millisecondsSinceEpoch,
+    'upload_session_id': attachment.uploadSessionId,
+    'remote_attachment_id': attachment.remoteAttachmentId,
+  };
 
   static WorkOrder _workOrderFromRow(Map<String, Object?> row) {
     final statusName = row['status']! as String;

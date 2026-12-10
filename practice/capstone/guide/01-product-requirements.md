@@ -75,10 +75,12 @@ The capstone focuses on mobile-client responsibilities and the contracts it need
 
 ### FR-5: Attachments
 
-- Attachments have explicit local/uploading/accepted/failed state.
-- Interrupted upload can resume or safely restart according to the backend protocol.
-- The client applies limits and user feedback for size/type and handles denied permissions gracefully.
-- Sensitive media follows an explicit retention/deletion policy and is not copied into logs or test fixtures.
+- Attachments have explicit local/uploading/uploaded state; local or uploaded metadata is not proof that the containing work order was accepted.
+- Interrupted upload can resume or safely restart according to the backend protocol, using server-authoritative progress and a stable attachment identity.
+- The client applies limits and user feedback for size/type, handles picker cancellation and permission errors, and preserves the local item if upload fails.
+- Sensitive media follows an explicit retention/deletion policy and is not copied into logs or test fixtures. Removing a local item does not imply deletion of a previously uploaded server object unless a separate deletion contract confirms it.
+
+**Milestone 5 client slice:** photos selected through the platform picker are copied to account-specific application-support storage, with metadata and resumable progress in SQLite schema v9. Current type detection is based on the picked filename extension and the size limit is 10 MiB; production services must validate content independently. The upload coordinator/HTTPS adapter are exercised with fakes and a local test server only. The demo has no real upload service, authenticated account binding, encryption/key lifecycle, background worker, or device permission validation.
 
 ### FR-6: Authentication and account boundaries
 
@@ -127,7 +129,23 @@ Before implementing offline writes, resolve:
 
 Record answers in a decision log rather than burying assumptions in widget code.
 
-## 8. First-slice acceptance criteria (Milestone 1)
+## 8. Milestone 5 client-slice evidence and remaining acceptance
+
+Implemented and locally verified:
+
+- Camera/photo-library selection is isolated behind a picker adapter; cancellation creates no attachment record.
+- Picked files are copied to an account-specific application-support directory using generated path components and a temporary `.partial` file before rename. The service enforces the five-photo-per-work-order and 10 MiB limits and supports supported image filename extensions.
+- SQLite schema v9 adds `work_order_attachments`, scoped by account and attachment ID, with local path, content type, size, upload state, byte offset, session ID, and remote ID. Reads, updates, and deletion are account-scoped.
+- UI supports local photo addition, size/type/error feedback, preview, and confirmed local removal. Resumable upload persists each acknowledged offset and checks server progress when resuming after interruption.
+- Unit/repository tests cover local copy, account isolation, cancellation, orphan cleanup, limits, resumable progress recovery, invalid offsets, and the HTTP request contract against a loopback test server.
+
+Not yet accepted as production behavior:
+
+- Real backend upload, authentication/token-provider binding to the active account, idempotency and server-side content validation have not been verified.
+- App-support sandbox storage is not encryption. Define key management, retention, sign-out/account-switch cleanup, and remote deletion semantics.
+- OS background upload scheduling, real permission denial behavior, platform lifecycle recovery, and Android/iOS device/emulator checks remain open.
+
+## 9. First-slice acceptance criteria (Milestone 1)
 
 The current first slice is deliberately narrower than the full product:
 

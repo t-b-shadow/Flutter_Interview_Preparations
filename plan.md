@@ -383,4 +383,5 @@ Not every section needs equal length. Avoid repeating material; cross-link to th
 - [x] Add an account-scoped expiring SQLite worker lease, interrupted-send recovery, and tests against overlapping coordinators.
 - [x] Add explicit checklist conflict choices, authoritative server-value reconciliation, and protection against stale in-flight outcomes.
 - [x] Exercise idempotency replay and sync conflict payloads against a local HTTP test service.
-- [ ] Configure and verify a real backend/auth context; complete Milestones 5–8, production/device validation, and final SDK/reference review.
+- [x] Implement the Milestone 5 client slice: account-scoped photo storage/metadata, attachment UI, resumable upload coordinator, and local contract tests (SQLite schema v9).
+- [ ] Verify real backend/auth and upload contracts; define encrypted storage/key lifecycle, retention and background policy; validate plugin permissions and recovery on Android/iOS devices; complete Milestones 6–8 and final SDK/reference review.

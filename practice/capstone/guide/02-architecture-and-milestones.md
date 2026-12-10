@@ -60,6 +60,14 @@ A `WorkOrderSyncCoordinator` defines delivery orchestration through injected `Wo
 
 Notes are synthetic in this capstone. This SQLite implementation does not encrypt note content; production work must define data classification, platform-protected storage/encryption, retention, sign-out cleanup, and support/export policy before storing sensitive field notes.
 
+### Milestone 5 attachment decisions
+
+`WorkOrderAttachmentService` owns the local file lifecycle and depends on a picker port, a metadata store, and `PrivateAttachmentStorage`. The platform picker is not allowed to own durable storage: selected files are copied into an account-specific directory under application support through a temporary file and rename, then their metadata is inserted into SQLite. If metadata insertion fails, the copied file is deleted; startup orphan cleanup removes unreferenced files. The repository filters every attachment query and mutation by its account scope. SQLite schema v9 stores attachment ID, work-order ID, local path, detected content type, byte size, upload state, acknowledged byte offset, session ID, and remote attachment ID. Schema upgrades from v8 create the table without changing earlier data.
+
+The current five-photo and 10 MiB limits are client policy, not a security boundary. Type recognition uses the selected filename extension; a production API must independently validate bytes, authorization, limits, and work-order association. Generated IDs and constrained extensions prevent user-controlled path components. Account-specific directories aid separation/cleanup but do not encrypt files: define platform encryption/key lifecycle, backup exclusion, retention, sign-out/account-switch policy, and remote deletion before using sensitive photos.
+
+`ResumableAttachmentUploadCoordinator` persists each server-acknowledged offset, obtains the authoritative server offset before resuming an existing session, and records the remote ID only after completion. The HTTP adapter requires an injected access-token provider, HTTPS except on loopback for tests, and a bounded JSON response; its contract is synthetic. The manual UI action appears only when an upload coordinator is injected. The default demo does not inject one or any credentials, so it stores photos locally and makes no upload claim. A local upload completion would still not mean the work order itself was accepted. Server support for idempotent session creation/completion, concurrent range handling, expiry, checksum verification, cancellation/deletion, and authorization must be agreed and tested before production integration.
+
 ## 3. Read path and write path
 
 ### Current local read path
@@ -127,15 +135,16 @@ Operating-system background execution is best-effort and platform-controlled. De
 
 ### Repository/database tests
 
-- **Implemented:** persistence across repository reopen, account-scope isolation, v1-to-v8 migration preserving local data, note/checklist coalescing, durable retry deadlines, lease exclusion and crash recovery, operation-ID protection for edits during an in-flight send, conflict reconciliation, and restart-persistent sync outcomes.
+- **Implemented:** persistence across repository reopen, account-scope isolation, v1-to-v9 migration preserving local data, note/checklist coalescing, durable retry deadlines, lease exclusion and crash recovery, operation-ID protection for edits during an in-flight send, conflict reconciliation, restart-persistent sync outcomes, and attachment metadata persistence.
 - **Future:** cache-first remote refresh with cached data retained on refresh failure.
 - **Implemented at coordinator/unit level:** ordered processing, attempt-before-send ordering, stable idempotency-key forwarding, exception-to-unknown mapping, non-accepted stop behavior, and per-instance overlap protection (all with fake ports).
 - **Implemented locally:** manual sync button behavior with a fake store/transport, HTTP request/response mapping against a local test server, and SQLite outcome persistence/retry across repository restart.
 - **Implemented locally:** HTTP contract checks, idempotent response replay against a local test double, foreground retry scheduling, and checklist conflict actions using optional server state.
-- **Future:** verification against the real backend, production auth/session wiring, OS background scheduling, and device-level end-to-end sync.
+- **Future:** verification against the real backend, production auth/session wiring, OS background scheduling, and device-level end-to-end sync or upload.
 - **Future:** cursor update only after remote data commit.
-- Migration from each supported schema; migration failure must not silently erase user data.
-- Account/tenant scoping and sign-out policy (authentication/sign-out behavior is not implemented yet).
+- Migration coverage currently includes v1-to-current (including creation of the v9 attachment table) and v5 checklist migration. Add focused fixtures for each schema boundary as migrations evolve; migration failure must not silently erase user data.
+- **Implemented locally:** attachment file copy, account-scoped metadata, cancellation and orphan cleanup, limits, resumable offset recovery, and loopback HTTP contract tests. No real upload backend, credentials, background upload scheduler, or real platform permission/device flow is configured.
+- Account/tenant scoping is present for the demo repository and file directory, but authenticated session switching and sign-out cleanup are not implemented. Application-support storage is not encryption; test on-device lifecycle, backup policy, key management, retention, and remote deletion before production.
 
 ### Widget tests
 
@@ -202,17 +211,17 @@ The generated app currently has only the default single flavor and no release au
 
 ## 10. Milestones and exit criteria
 
-| Milestone              | Deliverable                                                                        | Exit evidence                                                                       |
-| ---------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| 0 — Brief              | Product scope, acceptance criteria, risks, architecture hypothesis                 | Requirements and non-goals reviewed; unresolved questions listed                    |
-| 1 — UI slice           | App shell, work-order list/detail, synthetic data                                  | `flutter analyze` and widget tests pass; accessibility smoke review                 |
-| 2 — State boundaries   | Domain types, repository interface, fake implementation, loading/empty/error/retry | Unit/widget tests cover state transitions; UI independent of transport              |
-| 3 — Local reads        | Local persistence, cache-first read, migration versioning                          | Repository tests prove restart and migration behavior                               |
-| 4 — Offline writes     | Draft/outbox, stable operation identity, sync/reconcile                            | Deterministic tests for retries, unknown outcomes, process restart, conflicts       |
-| 5 — Attachments        | Permission flow, local file lifecycle, resumable upload boundary                   | Tests cover denial, interruption, cleanup, account scope, upload/submit distinction |
-| 6 — Auth/lifecycle     | Session boundaries, account switching, links, resume behavior                      | Tests prove no cross-account send; platform-specific flows reviewed                 |
-| 7 — Quality/operations | CI, contract/integration tests, privacy review, telemetry/runbook                  | Release checks and incident drill are reproducible                                  |
-| 8 — Senior review      | ADRs, trade-off review, performance/accessibility/security checks                  | Candidate can defend decisions, limits, and rollout/recovery plan                   |
+| Milestone              | Deliverable                                                                        | Exit evidence                                                                                                                        |
+| ---------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| 0 — Brief              | Product scope, acceptance criteria, risks, architecture hypothesis                 | Requirements and non-goals reviewed; unresolved questions listed                                                                     |
+| 1 — UI slice           | App shell, work-order list/detail, synthetic data                                  | `flutter analyze` and widget tests pass; accessibility smoke review                                                                  |
+| 2 — State boundaries   | Domain types, repository interface, fake implementation, loading/empty/error/retry | Unit/widget tests cover state transitions; UI independent of transport                                                               |
+| 3 — Local reads        | Local persistence, cache-first read, migration versioning                          | Repository tests prove restart and migration behavior                                                                                |
+| 4 — Offline writes     | Draft/outbox, stable operation identity, sync/reconcile                            | Deterministic tests for retries, unknown outcomes, process restart, conflicts                                                        |
+| 5 — Attachments        | Picker/local file lifecycle, scoped metadata, resumable upload boundary            | Local tests cover cancellation, interruption, cleanup, account scope and contract; real permission/backend/device checks remain open |
+| 6 — Auth/lifecycle     | Session boundaries, account switching, links, resume behavior                      | Tests prove no cross-account send; platform-specific flows reviewed                                                                  |
+| 7 — Quality/operations | CI, contract/integration tests, privacy review, telemetry/runbook                  | Release checks and incident drill are reproducible                                                                                   |
+| 8 — Senior review      | ADRs, trade-off review, performance/accessibility/security checks                  | Candidate can defend decisions, limits, and rollout/recovery plan                                                                    |
 
 ## 11. Decision log template
 

@@ -698,6 +698,7 @@ void main() {
       ]);
       expect(await repository.getDraft('WO-OLD'), isNull);
       expect(await repository.getChecklistAnswers('WO-OLD'), isEmpty);
+      expect(await repository.getAllAttachments(), isEmpty);
       expect(await repository.getPendingOperations(), isEmpty);
 
       final migratedDraft = await repository.saveNoteDraft(

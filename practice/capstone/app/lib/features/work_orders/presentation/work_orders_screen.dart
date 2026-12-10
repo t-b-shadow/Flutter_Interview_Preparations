@@ -1,7 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
+import '../../attachments/attachment.dart';
+import '../../attachments/attachment_service.dart';
+import '../../attachments/resumable_attachment_upload.dart';
 import '../application/work_order_sync_coordinator.dart';
 import '../domain/work_order.dart';
 import '../domain/work_order_draft.dart';
@@ -12,11 +17,15 @@ class WorkOrdersScreen extends StatefulWidget {
   const WorkOrdersScreen({
     required this.repository,
     this.syncCoordinator,
+    this.attachmentService,
+    this.attachmentUploadCoordinator,
     super.key,
   });
 
   final WorkOrdersRepository repository;
   final WorkOrderSyncCoordinator? syncCoordinator;
+  final WorkOrderAttachmentService? attachmentService;
+  final ResumableAttachmentUploadCoordinator? attachmentUploadCoordinator;
 
   @override
   State<WorkOrdersScreen> createState() => _WorkOrdersScreenState();
@@ -164,6 +173,8 @@ class _WorkOrdersScreenState extends State<WorkOrdersScreen>
           return _WorkOrdersList(
             workOrders: snapshot.data ?? const [],
             repository: widget.repository,
+            attachmentService: widget.attachmentService,
+            attachmentUploadCoordinator: widget.attachmentUploadCoordinator,
           );
         },
       ),
@@ -210,10 +221,17 @@ class _WorkOrdersErrorState extends StatelessWidget {
 }
 
 class _WorkOrdersList extends StatelessWidget {
-  const _WorkOrdersList({required this.workOrders, required this.repository});
+  const _WorkOrdersList({
+    required this.workOrders,
+    required this.repository,
+    this.attachmentService,
+    this.attachmentUploadCoordinator,
+  });
 
   final List<WorkOrder> workOrders;
   final WorkOrdersRepository repository;
+  final WorkOrderAttachmentService? attachmentService;
+  final ResumableAttachmentUploadCoordinator? attachmentUploadCoordinator;
 
   @override
   Widget build(BuildContext context) {
@@ -254,6 +272,8 @@ class _WorkOrdersList extends StatelessWidget {
           key: ValueKey(workOrder.id),
           workOrder: workOrder,
           repository: repository,
+          attachmentService: attachmentService,
+          attachmentUploadCoordinator: attachmentUploadCoordinator,
         );
       },
     );
@@ -264,11 +284,15 @@ class WorkOrderCard extends StatelessWidget {
   const WorkOrderCard({
     required this.workOrder,
     required this.repository,
+    this.attachmentService,
+    this.attachmentUploadCoordinator,
     super.key,
   });
 
   final WorkOrder workOrder;
   final WorkOrdersRepository repository;
+  final WorkOrderAttachmentService? attachmentService;
+  final ResumableAttachmentUploadCoordinator? attachmentUploadCoordinator;
 
   @override
   Widget build(BuildContext context) {
@@ -287,6 +311,8 @@ class WorkOrderCard extends StatelessWidget {
               builder: (context) => WorkOrderDetailScreen(
                 workOrder: workOrder,
                 repository: repository,
+                attachmentService: attachmentService,
+                attachmentUploadCoordinator: attachmentUploadCoordinator,
               ),
             ),
           );
@@ -300,11 +326,15 @@ class WorkOrderDetailScreen extends StatefulWidget {
   const WorkOrderDetailScreen({
     required this.workOrder,
     required this.repository,
+    this.attachmentService,
+    this.attachmentUploadCoordinator,
     super.key,
   });
 
   final WorkOrder workOrder;
   final WorkOrdersRepository repository;
+  final WorkOrderAttachmentService? attachmentService;
+  final ResumableAttachmentUploadCoordinator? attachmentUploadCoordinator;
 
   @override
   State<WorkOrderDetailScreen> createState() => _WorkOrderDetailScreenState();
@@ -323,8 +353,14 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
   final Set<String> _failedChecklistItems = {};
   bool _isLoadingChecklist = true;
   bool _checklistLoadFailed = false;
+  List<WorkOrderAttachment> _attachments = [];
+  bool _isLoadingAttachments = false;
+  bool _attachmentsLoadFailed = false;
+  bool _isAddingAttachment = false;
+  final Set<String> _uploadingAttachments = {};
   int _loadGeneration = 0;
   int _checklistGeneration = 0;
+  int _attachmentGeneration = 0;
 
   @override
   void initState() {
@@ -332,13 +368,17 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
     _noteController = TextEditingController();
     unawaited(_loadDraft());
     unawaited(_loadChecklist());
+    if (widget.attachmentService != null) {
+      unawaited(_loadAttachments());
+    }
   }
 
   @override
   void didUpdateWidget(covariant WorkOrderDetailScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.workOrder.id != oldWidget.workOrder.id ||
-        widget.repository != oldWidget.repository) {
+        widget.repository != oldWidget.repository ||
+        widget.attachmentService != oldWidget.attachmentService) {
       _noteController.clear();
       _draft = null;
       _isLoadingDraft = true;
@@ -350,8 +390,15 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
       _failedChecklistItems.clear();
       _isLoadingChecklist = true;
       _checklistLoadFailed = false;
+      _attachments = [];
+      _isLoadingAttachments = widget.attachmentService != null;
+      _attachmentsLoadFailed = false;
+      _uploadingAttachments.clear();
       unawaited(_loadDraft());
       unawaited(_loadChecklist());
+      if (widget.attachmentService != null) {
+        unawaited(_loadAttachments());
+      }
     }
   }
 
@@ -359,6 +406,7 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
   void dispose() {
     _loadGeneration++;
     _checklistGeneration++;
+    _attachmentGeneration++;
     _noteController.dispose();
     super.dispose();
   }
@@ -443,6 +491,253 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
       _checklistLoadFailed = false;
     });
     unawaited(_loadChecklist());
+  }
+
+  Future<void> _loadAttachments() async {
+    final service = widget.attachmentService;
+    if (service == null) return;
+    final generation = ++_attachmentGeneration;
+    try {
+      final attachments = await service.getAttachments(widget.workOrder.id);
+      if (!mounted || generation != _attachmentGeneration) return;
+      setState(() {
+        _attachments = attachments;
+        _isLoadingAttachments = false;
+        _attachmentsLoadFailed = false;
+      });
+    } catch (_) {
+      if (!mounted || generation != _attachmentGeneration) return;
+      setState(() {
+        _isLoadingAttachments = false;
+        _attachmentsLoadFailed = true;
+      });
+    }
+  }
+
+  Future<void> _promptAddPhoto() async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('Take a photo'),
+              onTap: () => Navigator.of(context).pop(ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Choose from photo library'),
+              onTap: () => Navigator.of(context).pop(ImageSource.gallery),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (source != null) await _addPhoto(source);
+  }
+
+  Future<void> _addPhoto(ImageSource source) async {
+    final service = widget.attachmentService;
+    if (service == null) return;
+    setState(() => _isAddingAttachment = true);
+    try {
+      final attachment = await service.pickAndAttach(
+        workOrderId: widget.workOrder.id,
+        source: source,
+      );
+      if (attachment != null && mounted) await _loadAttachments();
+    } on AttachmentLimitException catch (error) {
+      if (!mounted) return;
+      final message = switch (error.reasonCode) {
+        'attachment_limit_reached' =>
+          'This work order already has five photos.',
+        'image_size_not_supported' => 'Choose a non-empty photo up to 10 MB.',
+        _ => 'Choose a supported JPG, PNG, WebP, or HEIC image.',
+      };
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not add the photo. Check access and try again.'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isAddingAttachment = false);
+    }
+  }
+
+  Future<void> _removePhoto(WorkOrderAttachment attachment) async {
+    final shouldRemove = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Remove photo?'),
+        content: const Text(
+          'This removes the local copy from this device. It does not delete a server copy if the photo was uploaded.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (shouldRemove != true || !mounted) return;
+    try {
+      await widget.attachmentService?.remove(attachment.id);
+      if (mounted) await _loadAttachments();
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not remove the local photo.')),
+      );
+    }
+  }
+
+  Future<void> _uploadPhoto(WorkOrderAttachment attachment) async {
+    final coordinator = widget.attachmentUploadCoordinator;
+    if (coordinator == null) return;
+    setState(() => _uploadingAttachments.add(attachment.id));
+    try {
+      await coordinator.upload(attachment.id);
+      if (mounted) await _loadAttachments();
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Upload paused. The saved photo can be resumed later.'),
+        ),
+      );
+      await _loadAttachments();
+    } finally {
+      if (mounted) {
+        setState(() => _uploadingAttachments.remove(attachment.id));
+      }
+    }
+  }
+
+  Widget _buildAttachmentSection() {
+    if (widget.attachmentService == null) return const SizedBox.shrink();
+    final canAdd =
+        _attachments.length <
+        WorkOrderAttachmentService.maximumAttachmentsPerWorkOrder;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 24),
+        Text(
+          'Photo attachments',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        const SizedBox(height: 8),
+        if (_isLoadingAttachments)
+          const Center(
+            child: CircularProgressIndicator(
+              semanticsLabel: 'Loading photo attachments',
+            ),
+          )
+        else if (_attachmentsLoadFailed)
+          Row(
+            children: [
+              const Expanded(child: Text('Could not load local photos.')),
+              TextButton(
+                onPressed: () {
+                  setState(() {
+                    _isLoadingAttachments = true;
+                    _attachmentsLoadFailed = false;
+                  });
+                  unawaited(_loadAttachments());
+                },
+                child: const Text('Try again'),
+              ),
+            ],
+          )
+        else if (_attachments.isEmpty)
+          const Text('No photos attached. Photos are stored locally first.'),
+        for (var index = 0; index < _attachments.length; index++)
+          _buildAttachmentTile(_attachments[index], index),
+        const SizedBox(height: 4),
+        OutlinedButton.icon(
+          onPressed: _isAddingAttachment || !canAdd ? null : _promptAddPhoto,
+          icon: _isAddingAttachment
+              ? const SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.add_a_photo_outlined),
+          label: Text(
+            _isAddingAttachment
+                ? 'Saving photo…'
+                : canAdd
+                ? 'Add photo'
+                : 'Photo limit reached',
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAttachmentTile(WorkOrderAttachment attachment, int index) {
+    final isUploading = _uploadingAttachments.contains(attachment.id);
+    final stateLabel = switch (attachment.uploadState) {
+      AttachmentUploadState.local => 'Saved on this device · waiting to upload',
+      AttachmentUploadState.uploading => 'Upload paused · can resume',
+      AttachmentUploadState.uploaded => 'Uploaded',
+    };
+    return Column(
+      children: [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: Image.file(
+              File(attachment.localPath),
+              width: 56,
+              height: 56,
+              fit: BoxFit.cover,
+              errorBuilder: (context, error, stackTrace) => const SizedBox(
+                width: 56,
+                height: 56,
+                child: Icon(Icons.broken_image_outlined),
+              ),
+            ),
+          ),
+          title: Text('Photo ${index + 1}'),
+          subtitle: Text(
+            '$stateLabel · ${_attachmentSizeLabel(attachment.sizeBytes)}',
+          ),
+          trailing: IconButton(
+            tooltip: 'Remove photo ${index + 1}',
+            onPressed: isUploading ? null : () => _removePhoto(attachment),
+            icon: const Icon(Icons.delete_outline),
+          ),
+        ),
+        if (widget.attachmentUploadCoordinator != null &&
+            attachment.uploadState != AttachmentUploadState.uploaded)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: isUploading ? null : () => _uploadPhoto(attachment),
+              icon: isUploading
+                  ? const SizedBox.square(
+                      dimension: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.cloud_upload_outlined),
+              label: Text(isUploading ? 'Uploading…' : 'Upload / resume'),
+            ),
+          ),
+      ],
+    );
   }
 
   Future<void> _setChecklistItem(String itemId, bool isComplete) async {
@@ -747,6 +1042,7 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
           for (final item in widget.workOrder.checklist)
             _buildChecklistItem(item),
         ],
+        _buildAttachmentSection(),
       ],
     );
   }
@@ -773,6 +1069,13 @@ class _DraftLoadError extends StatelessWidget {
       ),
     );
   }
+}
+
+String _attachmentSizeLabel(int sizeBytes) {
+  if (sizeBytes < 1024 * 1024) {
+    return '${(sizeBytes / 1024).ceil()} KB';
+  }
+  return '${(sizeBytes / (1024 * 1024)).toStringAsFixed(1)} MB';
 }
 
 String _statusLabel(WorkOrderStatus status) => switch (status) {
