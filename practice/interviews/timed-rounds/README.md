@@ -21,7 +21,7 @@ This collection turns the topic banks into timed practice sessions. Use a timer,
 | [04 — Debugging and code review](04-debugging-and-code-review.md)                  | Diagnose a defect, review a diff, propose safe tests/fix                                 | 55 min | Available |
 | [05 — Architecture and mobile system design](05-architecture-and-system-design.md) | Requirements, data flow, failure modes, trade-offs, rollout                              | 60 min | Available |
 | [06 — Production incident](06-production-incident.md)                              | Triage, containment, communication, mitigation, learning                                 | 45 min | Available |
-| 07 — Behavioral and leadership                                                     | Truthful STAR+R stories, influence, conflict, mentoring                                  | 45 min | Planned   |
+| [07 — Behavioral and leadership](07-behavioral-and-leadership.md)                  | Truthful STAR+R stories, influence, conflict, mentoring                                  | 45 min | Available |
 
 The related question collections are available in the [interview practice index](../README.md). Use topic questions for follow-up practice, not as a script to recite.
 
@@ -64,5 +64,5 @@ Next practice date:
 - [x] Add the debugging/code-review round.
 - [x] Add the architecture/system-design round.
 - [x] Add the production-incident round.
-- [ ] Add the behavioral/leadership round.
+- [x] Add the behavioral/leadership round.
 - [ ] Add integrated mock loops and weak-area remediation plans.
