@@ -68,5 +68,5 @@ For every problem, include:
 - [x] Add the heaps-and-greedy problem set.
 - [x] Add the backtracking-and-dynamic-programming problem set.
 - [x] Add the app-flavored algorithms problem set.
-- [ ] Add substantial worked problem sets across the remaining patterns.
-- [ ] Add timed mock rounds and review weak-pattern remediation.
+- [x] Add substantial worked problem sets across the scoped patterns.
+- [x] Add timed coding rounds and integrated mock loops with weak-pattern remediation.

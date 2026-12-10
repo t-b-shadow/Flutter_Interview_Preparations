@@ -1,6 +1,13 @@
-enum DraftSyncState { pendingSync }
+enum DraftSyncState { pendingSync, outcomeUnknown, accepted, needsAttention }
 
 enum WorkOrderOperationType { saveNote, setChecklistItem }
+
+enum WorkOrderOperationStatus {
+  pending,
+  outcomeUnknown,
+  accepted,
+  needsAttention,
+}
 
 class WorkOrderDraft {
   const WorkOrderDraft({
@@ -25,6 +32,8 @@ class PendingWorkOrderOperation {
     required this.operationType,
     required this.attemptCount,
     required this.createdAt,
+    this.status = WorkOrderOperationStatus.pending,
+    this.reasonCode,
     this.note,
     this.checklistItemId,
     this.isComplete,
@@ -35,6 +44,8 @@ class PendingWorkOrderOperation {
   final WorkOrderOperationType operationType;
   final int attemptCount;
   final DateTime createdAt;
+  final WorkOrderOperationStatus status;
+  final String? reasonCode;
   final String? note;
   final String? checklistItemId;
   final bool? isComplete;

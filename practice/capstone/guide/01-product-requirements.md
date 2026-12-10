@@ -64,7 +64,7 @@ The capstone focuses on mobile-client responsibilities and the contracts it need
 - On reconnect, eligible operations are submitted with stable logical identity and retry policy.
 - A timeout after a possible server acceptance is treated as an unknown outcome and reconciled; it is not blindly converted into a new operation.
 
-**Current capstone slice:** Notes and checklist answers can be saved to the local SQLite draft/outbox with stable operation IDs. The detail screen labels saved changes as local and waiting to sync only after persistence succeeds. There is no network sender, server acceptance, or conflict reconciliation yet.
+**Current capstone slice:** Notes and checklist answers are saved to the local SQLite draft/outbox with stable operation IDs. A coordinator defines ordered delivery through injected contracts; SQLite persists attempts and outcomes, and the optional manual sync action reports the result. An HTTPS transport adapter implements the documented wire contract and is tested against a local HTTP test server. The default app is not configured with an endpoint or credentials, and no real backend exists; live delivery, checklist outcome presentation, and conflict reconciliation remain incomplete.
 
 ### FR-4: Conflict and reassignment
 

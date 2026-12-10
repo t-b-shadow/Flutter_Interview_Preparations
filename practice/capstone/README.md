@@ -10,10 +10,10 @@ This is a learning project, not a production-ready field-service product. The ca
 - **Milestone 1 — Flutter app shell and work-order list/detail slice:** implemented with synthetic sample data; `flutter analyze` and widget tests pass.
 - **Milestone 2 — Repository boundary and screen states:** implemented with an injectable demo repository; loading, empty, error, retry, and data states have widget coverage.
 - **Milestone 3 — SQLite cache and schema migration:** implemented with account-scoped reads/writes, versioned migrations, and persistence/isolation tests.
-- **Milestone 4 — Offline draft/outbox foundation:** in progress; notes and checklist answers persist locally with coalesced pending operations and stable operation IDs. Schema v4 migrations, account scoping, persistence, and checklist UI have automated coverage.
-- **Not implemented yet:** authentication, remote APIs/cache refresh, operation delivery/reconciliation/conflict handling, photo handling, notifications, production telemetry, signing, and deployment.
+- **Milestone 4 — Offline drafts and sync orchestration:** in progress; notes/checklist answers persist locally, an ordered coordinator records typed outcomes, and a manual sync action is available when a coordinator is injected. A configurable HTTPS transport adapter and local HTTP contract tests exist. SQLite schema v5 persists attempts/outcomes; note status can show pending, unknown, accepted, or needs-attention.
+- **Not implemented yet:** a configured backend/server, default app wiring for endpoint and auth, retry/backoff policy, checklist outcome presentation, conflict/reconciliation UX, authentication/session lifecycle, photo handling, notifications, production telemetry, signing, and deployment.
 
-The app persists synthetic demonstration work orders, local note drafts, and checklist answers in SQLite. Pending operations remain on-device: there is no remote API or sync worker, so nothing is server-accepted. Do not use real customer data or present the demo as production-ready.
+The app persists synthetic demonstration work orders, local note drafts, checklist answers, and outbox outcomes in SQLite. The default `main` does not inject a sync coordinator or endpoint, and transport tests use a local test server; nothing is sent to a real server by the running demo. No operation is server-accepted in the default app. Do not use real customer data or present the demo as production-ready.
 
 ## Start the app
 

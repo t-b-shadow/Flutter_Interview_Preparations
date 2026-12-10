@@ -2,14 +2,21 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../application/work_order_sync_coordinator.dart';
 import '../domain/work_order.dart';
 import '../domain/work_order_draft.dart';
+import '../domain/work_order_sync.dart';
 import '../domain/work_orders_repository.dart';
 
 class WorkOrdersScreen extends StatefulWidget {
-  const WorkOrdersScreen({required this.repository, super.key});
+  const WorkOrdersScreen({
+    required this.repository,
+    this.syncCoordinator,
+    super.key,
+  });
 
   final WorkOrdersRepository repository;
+  final WorkOrderSyncCoordinator? syncCoordinator;
 
   @override
   State<WorkOrdersScreen> createState() => _WorkOrdersScreenState();
@@ -17,6 +24,7 @@ class WorkOrdersScreen extends StatefulWidget {
 
 class _WorkOrdersScreenState extends State<WorkOrdersScreen> {
   late Future<List<WorkOrder>> _workOrders;
+  bool _isSyncing = false;
 
   @override
   void initState() {
@@ -40,10 +48,47 @@ class _WorkOrdersScreenState extends State<WorkOrdersScreen> {
     setState(_loadWorkOrders);
   }
 
+  Future<void> _syncPendingOperations() async {
+    final coordinator = widget.syncCoordinator;
+    if (coordinator == null || _isSyncing) return;
+
+    setState(() => _isSyncing = true);
+    late final String message;
+    try {
+      message = _syncMessage(await coordinator.syncPendingOperations());
+    } catch (_) {
+      message = 'Could not sync changes. They remain saved on this device.';
+    }
+
+    if (!mounted) return;
+    setState(() => _isSyncing = false);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
   @override
   Widget build(BuildContext context) {
+    final syncCoordinator = widget.syncCoordinator;
     return Scaffold(
-      appBar: AppBar(title: const Text('FieldOps')),
+      appBar: AppBar(
+        title: const Text('FieldOps'),
+        actions: syncCoordinator == null
+            ? null
+            : [
+                IconButton(
+                  key: const ValueKey('sync-pending-operations'),
+                  tooltip: 'Sync pending changes',
+                  onPressed: _isSyncing ? null : _syncPendingOperations,
+                  icon: _isSyncing
+                      ? const SizedBox.square(
+                          dimension: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.sync),
+                ),
+              ],
+      ),
       body: FutureBuilder<List<WorkOrder>>(
         future: _workOrders,
         builder: (context, snapshot) {
@@ -371,6 +416,25 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
     }
   }
 
+  String _noteSyncStatusLabel() {
+    if (_isDirty) {
+      return _draft == null
+          ? 'This note has not been saved yet.'
+          : 'Changes have not been saved yet.';
+    }
+
+    final draft = _draft;
+    if (draft == null) return 'This note has not been saved yet.';
+
+    return switch (draft.syncState) {
+      DraftSyncState.pendingSync => 'Saved on this device · waiting to sync',
+      DraftSyncState.outcomeUnknown =>
+        'Status unknown · will check safely on the next sync',
+      DraftSyncState.accepted => 'Accepted by server',
+      DraftSyncState.needsAttention => 'Saved on this device · needs attention',
+    };
+  }
+
   Widget _buildChecklistItem(ChecklistItem item) {
     final isSaving = _savingChecklistItems.contains(item.id);
     final hasFailed = _failedChecklistItems.contains(item.id);
@@ -464,13 +528,7 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
         ),
         const SizedBox(height: 12),
         Text(
-          _isDirty
-              ? _draft == null
-                    ? 'This note has not been saved yet.'
-                    : 'Changes have not been saved yet.'
-              : _draft == null
-              ? 'This note has not been saved yet.'
-              : 'Saved on this device · waiting to sync',
+          _noteSyncStatusLabel(),
           key: const ValueKey('draft-sync-status'),
           style: Theme.of(context).textTheme.bodyMedium,
         ),
@@ -555,3 +613,23 @@ String _statusLabel(WorkOrderStatus status) => switch (status) {
   WorkOrderStatus.inProgress => 'In progress',
   WorkOrderStatus.submitted => 'Submitted',
 };
+
+String _syncMessage(WorkOrderSyncRunReport report) {
+  if (report.skippedBecauseAlreadyRunning) return 'Sync is already running.';
+
+  final acceptedPrefix = report.acceptedCount == 0
+      ? ''
+      : 'Synced ${report.acceptedCount} '
+            'operation${report.acceptedCount == 1 ? '' : 's'}. ';
+  return switch (report.stoppingOutcome) {
+    null when report.attemptedCount == 0 => 'No pending changes to sync.',
+    null => acceptedPrefix.trim(),
+    WorkOrderSyncOutcome.accepted => acceptedPrefix.trim(),
+    WorkOrderSyncOutcome.retryableFailure =>
+      '${acceptedPrefix}Sync paused. Changes remain saved on this device.',
+    WorkOrderSyncOutcome.outcomeUnknown =>
+      '${acceptedPrefix}Sync status is unknown; it will be checked safely again.',
+    WorkOrderSyncOutcome.needsAttention =>
+      '${acceptedPrefix}Sync needs attention. Local changes are preserved.',
+  };
+}

@@ -313,7 +313,7 @@ Not every section needs equal length. Avoid repeating material; cross-link to th
 - [x] Add Redux/MobX/GetX state approaches deep dive.
 - [x] Add state-management comparison lab.
 - [x] Add forms and validation deep dive.
-- [ ] Complete the algorithms/data-structures track and progressively difficult Dart problem solutions.
+- [x] Complete the algorithms/data-structures track and progressively difficult Dart problem solutions.
 - [x] Create the algorithms fundamentals chapter and practice collection index.
 - [x] Add the first arrays-and-hash-maps problem set.
 - [x] Add the two-pointers-and-sorting problem set.
@@ -330,7 +330,7 @@ Not every section needs equal length. Avoid repeating material; cross-link to th
 - [x] Add Flutter layout and rendering lab.
 - [x] Add Flutter gestures, input, and accessibility lab.
 - [x] Add Flutter animation lab.
-- [ ] Complete Track C: deepen Dart/Flutter internals, rendering, animation, accessibility, and testing with reproducible labs.
+- [x] Complete Track C: deepen Dart/Flutter internals, rendering, animation, accessibility, and testing with reproducible labs.
 - [x] Add networking/realtime/platform and architecture comparison case studies.
 - [x] Add HTTP lifecycle and resilience deep dive, including coordinated token refresh and deterministic failure testing.
 - [x] Add realtime communication and synchronization deep dive, including reconnect recovery and event deduplication.
@@ -348,7 +348,7 @@ Not every section needs equal length. Avoid repeating material; cross-link to th
 - [x] Add build/release/rollout lab for flavors, signing, provenance, staged exposure, compatibility, and rollback mitigation.
 - [x] Add observability and incident operations lab for telemetry, alerting, crash/performance signals, and runbooks.
 - [x] Add senior engineering practice lab for decision records, estimation, collaboration, mentoring, incident leadership, and truthful behavioral stories.
-- [ ] Add production/security/release/leadership labs and an end-to-end capstone.
+- [ ] Complete the end-to-end capstone implementation and final cross-topic production validation; the standalone topic labs are present.
 - [x] Expand topic-tagged question banks and timed interview rounds.
 - [x] Start Track G with a tagged interview collection index and Dart language/concurrency question bank.
 - [x] Add a tagged Flutter framework and internals question collection.
@@ -373,7 +373,10 @@ Not every section needs equal length. Avoid repeating material; cross-link to th
 - [x] Complete all seven timed rounds and add integrated mock loops with weak-area remediation.
 - [x] Start the FieldOps capstone with a product brief, architecture/milestones, Android/iOS scaffold, and tested first UI slice.
 - [x] Add the FieldOps repository boundary, demo implementation, and loading/empty/error/retry states with widget tests.
-- [x] Add the FieldOps SQLite cache, account-scoped repository, and v1-to-v4 schema migration with persistence tests.
+- [x] Add the FieldOps SQLite cache, account-scoped repository, and v1-to-v5 schema migration with persistence tests.
 - [x] Implement local checklist definitions/answers, accessible checklist UI, account-scoped persistence, and coalesced pending operations.
 - [x] Implement atomically persisted note drafts, coalesced outbox operations, and stable operation IDs.
-- [ ] Implement remote delivery/reconciliation/conflict handling and the remaining capstone milestones; finish the final SDK/reference review.
+- [x] Add a tested sync-coordinator boundary for ordered delivery, typed outcomes, and stable idempotency-key forwarding.
+- [x] Persist sync attempts/outcomes in the account-scoped SQLite store and expose note sync state.
+- [x] Add an optional manual sync action and an HTTPS transport adapter with local-server contract tests.
+- [ ] Configure a real backend/auth context; implement retry/backoff, checklist outcome UX, reconciliation/conflict handling, remaining capstone milestones, and final SDK/reference review.

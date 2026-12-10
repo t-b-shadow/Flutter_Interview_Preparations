@@ -4,8 +4,10 @@ import 'dart:io';
 import 'package:field_ops_capstone/app.dart';
 import 'package:field_ops_capstone/features/work_orders/data/demo_work_orders_repository.dart';
 import 'package:field_ops_capstone/features/work_orders/data/sqlite_work_orders_repository.dart';
+import 'package:field_ops_capstone/features/work_orders/application/work_order_sync_coordinator.dart';
 import 'package:field_ops_capstone/features/work_orders/domain/work_order.dart';
 import 'package:field_ops_capstone/features/work_orders/domain/work_order_draft.dart';
+import 'package:field_ops_capstone/features/work_orders/domain/work_order_sync.dart';
 import 'package:field_ops_capstone/features/work_orders/domain/work_orders_repository.dart';
 import 'package:field_ops_capstone/features/work_orders/presentation/work_orders_screen.dart';
 import 'package:flutter/material.dart';
@@ -22,6 +24,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(find.byTooltip('Sync pending changes'), findsNothing);
     expect(find.text('Assigned work'), findsOneWidget);
     expect(find.text('Inspect rooftop HVAC'), findsOneWidget);
     expect(
@@ -40,6 +43,28 @@ void main() {
     );
     expect(find.text('Checklist'), findsOneWidget);
     expect(find.text('Complete visual inspection'), findsOneWidget);
+  });
+
+  testWidgets('manual sync action reports the coordinator result', (
+    tester,
+  ) async {
+    final repository = DemoWorkOrdersRepository();
+    final syncStore = _WidgetSyncStore();
+    final coordinator = WorkOrderSyncCoordinator(
+      store: syncStore,
+      transport: _AcceptingSyncTransport(),
+    );
+
+    await tester.pumpWidget(
+      FieldOpsApp(repository: repository, syncCoordinator: coordinator),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Sync pending changes'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Synced 1 operation.'), findsOneWidget);
+    expect(syncStore.recordedOutcomes, [WorkOrderSyncOutcome.accepted]);
+    expect(syncStore.operations, isEmpty);
   });
 
   testWidgets('saves a note draft and shows its pending state', (tester) async {
@@ -275,19 +300,21 @@ void main() {
     expect(restoredPending.single.isComplete, isTrue);
   });
 
-  test('migrates schema version 1 and retains cached records', () async {
-    final directory = await Directory.systemTemp.createTemp(
-      'field_ops_migration_',
-    );
-    final path = '${directory.path}${Platform.pathSeparator}cache.db';
-    addTearDown(() => directory.delete(recursive: true));
+  test(
+    'migrates schema version 1 to current and retains cached records',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'field_ops_migration_',
+      );
+      final path = '${directory.path}${Platform.pathSeparator}cache.db';
+      addTearDown(() => directory.delete(recursive: true));
 
-    final versionOneDatabase = await databaseFactoryFfi.openDatabase(
-      path,
-      options: OpenDatabaseOptions(
-        version: 1,
-        onCreate: (database, version) async {
-          await database.execute('''
+      final versionOneDatabase = await databaseFactoryFfi.openDatabase(
+        path,
+        options: OpenDatabaseOptions(
+          version: 1,
+          onCreate: (database, version) async {
+            await database.execute('''
             CREATE TABLE work_orders (
               account_scope_id TEXT NOT NULL,
               id TEXT NOT NULL,
@@ -298,34 +325,53 @@ void main() {
               PRIMARY KEY (account_scope_id, id)
             )
           ''');
-          await database.insert('work_orders', {
-            'account_scope_id': 'account-a',
-            'id': 'WO-OLD',
-            'title': 'Legacy work order',
-            'site': 'West Campus',
-            'status': 'assigned',
-            'position': 0,
-          });
-        },
-      ),
-    );
-    await versionOneDatabase.close();
+            await database.insert('work_orders', {
+              'account_scope_id': 'account-a',
+              'id': 'WO-OLD',
+              'title': 'Legacy work order',
+              'site': 'West Campus',
+              'status': 'assigned',
+              'position': 0,
+            });
+          },
+        ),
+      );
+      await versionOneDatabase.close();
 
-    final repository = await _openRepository(path, accountScopeId: 'account-a');
-    addTearDown(repository.close);
+      final repository = await _openRepository(
+        path,
+        accountScopeId: 'account-a',
+      );
+      addTearDown(repository.close);
 
-    expect(await repository.getAssignedWorkOrders(), const [
-      WorkOrder(
-        id: 'WO-OLD',
-        title: 'Legacy work order',
-        site: 'West Campus',
-        status: WorkOrderStatus.assigned,
-      ),
-    ]);
-    expect(await repository.getDraft('WO-OLD'), isNull);
-    expect(await repository.getChecklistAnswers('WO-OLD'), isEmpty);
-    expect(await repository.getPendingOperations(), isEmpty);
-  });
+      expect(await repository.getAssignedWorkOrders(), const [
+        WorkOrder(
+          id: 'WO-OLD',
+          title: 'Legacy work order',
+          site: 'West Campus',
+          status: WorkOrderStatus.assigned,
+        ),
+      ]);
+      expect(await repository.getDraft('WO-OLD'), isNull);
+      expect(await repository.getChecklistAnswers('WO-OLD'), isEmpty);
+      expect(await repository.getPendingOperations(), isEmpty);
+
+      final migratedDraft = await repository.saveNoteDraft(
+        workOrderId: 'WO-OLD',
+        note: 'Persisted through schema migration',
+      );
+      await repository.recordAttemptStarted(migratedDraft.operationId);
+      await repository.recordOutcome(
+        migratedDraft.operationId,
+        const WorkOrderSyncResponse.accepted(),
+      );
+      expect(await repository.getPendingOperations(), isEmpty);
+      expect(
+        (await repository.getDraft('WO-OLD'))?.syncState,
+        DraftSyncState.accepted,
+      );
+    },
+  );
 }
 
 Widget _screen(WorkOrdersRepository repository) {
@@ -343,6 +389,44 @@ Future<SqliteWorkOrdersRepository> _openRepository(
     databaseFactory: databaseFactoryFfi,
     operationIdFactory: operationIdFactory,
   );
+}
+
+class _WidgetSyncStore implements WorkOrderSyncStore {
+  final List<PendingWorkOrderOperation> operations = [
+    PendingWorkOrderOperation(
+      operationId: 'ui-sync-operation',
+      workOrderId: 'WO-1042',
+      operationType: WorkOrderOperationType.saveNote,
+      attemptCount: 0,
+      createdAt: DateTime.utc(2026),
+      note: 'Synthetic UI test note',
+    ),
+  ];
+  final List<WorkOrderSyncOutcome> recordedOutcomes = [];
+
+  @override
+  Future<List<PendingWorkOrderOperation>> getPendingOperations() async =>
+      List.unmodifiable(operations);
+
+  @override
+  Future<void> recordAttemptStarted(String operationId) async {}
+
+  @override
+  Future<void> recordOutcome(
+    String operationId,
+    WorkOrderSyncResponse response,
+  ) async {
+    recordedOutcomes.add(response.outcome);
+    operations.removeWhere((operation) => operation.operationId == operationId);
+  }
+}
+
+class _AcceptingSyncTransport implements WorkOrderSyncTransport {
+  @override
+  Future<WorkOrderSyncResponse> submit(
+    PendingWorkOrderOperation operation, {
+    required String idempotencyKey,
+  }) async => const WorkOrderSyncResponse.accepted();
 }
 
 class _FakeWorkOrdersRepository implements WorkOrdersRepository {

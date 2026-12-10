@@ -44,7 +44,7 @@ The capstone uses `sqflite` for the mobile SQLite store and `sqflite_common_ffi`
 
 The `work_orders` table is keyed by `(account_scope_id, id)` and stores the synthetic record fields, stable list position, and cache timestamp. Reads and snapshot replacement are always filtered by the repository's account scope. Snapshot replacement uses a transaction so readers do not observe a partially replaced list.
 
-Schema version 2 added `cached_at`; schema version 3 added `work_order_drafts` and `outbox`; schema version 4 adds cached checklist definitions, account-scoped `checklist_answers`, and `entity_id` plus a partial unique index for pending checklist-item operations. Migrations from version 1 apply these changes in order while preserving existing work orders. Downgrades fail rather than deleting local data. Tests exercise persistence across repository reopen, account-scope isolation, note/checklist operation coalescing, and the v1-to-v4 migration.
+Schema version 2 added `cached_at`; schema version 3 added `work_order_drafts` and `outbox`; schema version 4 adds cached checklist definitions, account-scoped `checklist_answers`, and `entity_id` plus a partial unique index for pending checklist-item operations; schema version 5 adds the outbox `reason_code` used to retain safe machine-readable outcome categories. Migrations from version 1 apply these changes in order while preserving existing work orders. Downgrades fail rather than deleting local data. Tests exercise persistence across repository reopen, account-scope isolation, note/checklist operation coalescing, sync outcome persistence, and the v1-to-v5 migration.
 
 `main` opens a repository for the fixed demo account and seeds sample rows only when that scope is empty. This is a development bootstrap, not a server refresh policy; remove or replace it when remote data is introduced. The current repository returns local rows but does not yet expose freshness metadata or fetch from a backend.
 
@@ -54,7 +54,9 @@ A note draft and its outbox operation are written in one SQLite transaction. The
 
 Each checklist answer and its outbox operation are also written in one SQLite transaction. Repeated changes to the same account/work-order/checklist item update the latest desired boolean while preserving the pending operation ID and creation time. The checklist answer row and operation are account-scoped. The UI updates the displayed answer only after persistence succeeds and labels stored changes as **Saved on this device · waiting to sync**; a failed write leaves the prior value visible and reports the error.
 
-No code currently sends the outbox to a server, increments attempts, or marks a remote conflict. Operation IDs are ready to be used as idempotency keys, but server-side deduplication is not implemented or guaranteed. Server acceptance, delivery/reconciliation, and conflict/reassignment handling remain future work.
+A `WorkOrderSyncCoordinator` defines delivery orchestration through injected `WorkOrderSyncStore` and `WorkOrderSyncTransport` ports. It records an attempt before sending, uses the operation ID unchanged as the idempotency key, records a typed outcome, and stops the batch at the first non-accepted result. An unexpected transport exception is treated as unknown because the request may have reached the server. The SQLite repository implements the store port: attempt counts and pending, outcome-unknown, accepted, and needs-attention outbox states are persisted; note draft state changes in the same transaction as its outbox outcome. The detail screen renders note state, but checklist outcome state is not yet presented.
+
+`HttpWorkOrderSyncTransport` implements the capstone wire contract: POST JSON containing `operationId`, `workOrderId`, `operationType`, and a typed payload; send `Authorization: Bearer …` from an injected token provider and the unchanged `Idempotency-Key`; and require a matching response `operationId`. The response JSON has an `outcome` of `accepted`, `retryable`, `unknown`, or `needs_attention`, plus an optional machine-readable `reasonCode`. The adapter only maps `accepted` to success for a 2xx response and matching ID. It limits response size, sanitizes reason codes, requires HTTPS except on loopback, and does not log content. Tests exercise the adapter against a local test server. The default app does not inject an endpoint, token provider, or coordinator, and there is no real backend; therefore the running demo does not send operations or claim server acceptance. The backend must implement idempotency/reconciliation; the client-generated ID alone does not guarantee it.
 
 Notes are synthetic in this capstone. This SQLite implementation does not encrypt note content; production work must define data classification, platform-protected storage/encryption, retention, sign-out cleanup, and support/export policy before storing sensitive field notes.
 
@@ -81,7 +83,7 @@ Notes are synthetic in this capstone. This SQLite implementation does not encryp
 2. The user edits the note and explicitly saves it.
 3. One transaction writes the draft and a `pending` outbox record. If a pending note operation already exists for that work order, its payload is replaced while the original operation ID and creation time are retained.
 4. Only after the transaction commits does the UI show the local-saved/pending state.
-5. The outbox is queryable by account scope, status, and creation order. No sender or network retry is present yet.
+5. The outbox is queryable by account scope, eligible status, and creation order. The app exposes an optional manual sync action when a coordinator is injected; the default composition root intentionally does not configure one.
 
 ### Current local checklist-write path
 
@@ -89,15 +91,17 @@ Notes are synthetic in this capstone. This SQLite implementation does not encryp
 2. The user changes one checklist item. The repository transaction upserts the boolean answer and a `pending` `set_checklist_item` operation.
 3. If the same item already has a pending operation in that scope, its payload is replaced while the operation ID and creation time remain stable.
 4. The UI confirms the changed answer only when the transaction completes; failures keep the previous answer and show an actionable retry-by-changing-again message.
-5. The pending operation can be queried locally, but no sender, server response, or conflict resolution exists yet.
+5. Pending/unknown operations can be queried locally, and terminal outcomes are persisted in the outbox. The checklist UI does not yet display those outcome states; no real server response or conflict resolution is integrated.
 
-### Planned remote write path
+### Sync orchestration, HTTP adapter, and optional manual trigger
 
-1. A sync coordinator selects eligible operations for the authenticated account.
-2. It submits the stable operation ID as an idempotency key and records the attempt/result.
-3. Confirmed acceptance updates local sync state atomically.
-4. Timeout/unknown outcome is reconciled using the same logical operation identity before retrying.
-5. Rejection/conflict preserves user work and exposes a product-defined safe next step.
+1. `WorkOrderSyncCoordinator` asks its `WorkOrderSyncStore` for eligible operations in repository order.
+2. It records an attempt before calling `WorkOrderSyncTransport.submit` with the stable operation ID as the idempotency key.
+3. The transport maps protocol outcomes to accepted, retryable failure, unknown outcome, or needs attention; raw response bodies are not exposed as user-facing errors.
+4. The store records the typed result. The coordinator stops after a non-accepted result so later work cannot overtake an unresolved/rejected operation.
+5. Unexpected transport exceptions become unknown outcomes. A later attempt must reuse the same operation ID; this is safe only when the eventual backend supports idempotency/reconciliation.
+
+**Still required:** configure the adapter with a real service endpoint and authenticated account context, define retry/backoff and conflict UX, surface checklist outcomes, prevent cross-instance duplicate workers with a durable lease, and add contract/integration tests against the actual backend or a faithful service test double.
 
 ## 4. Error and offline strategy
 
@@ -122,9 +126,11 @@ Operating-system background execution is best-effort and platform-controlled. De
 
 ### Repository/database tests
 
-- **Implemented:** persistence across repository reopen, account-scope isolation for checklist answers and pending operations, v1-to-v4 schema migration preserving cached records, atomic note-draft/outbox coalescing, checklist toggle coalescing, and widget coverage for local pending feedback.
+- **Implemented:** persistence across repository reopen, account-scope isolation for checklist answers and pending operations, v1-to-v5 schema migration preserving cached records, atomic note-draft/outbox coalescing, checklist toggle coalescing, durable sync outcome recording, and widget coverage for local pending feedback.
 - **Future:** cache-first remote refresh with cached data retained on refresh failure.
-- **Future:** delivery attempts, server idempotency/reconciliation, conflict transitions, and end-to-end sync behavior.
+- **Implemented at coordinator/unit level:** ordered processing, attempt-before-send ordering, stable idempotency-key forwarding, exception-to-unknown mapping, non-accepted stop behavior, and per-instance overlap protection (all with fake ports).
+- **Implemented locally:** manual sync button behavior with a fake store/transport, HTTP request/response mapping against a local test server, and SQLite outcome persistence/retry across repository restart.
+- **Future:** real backend contract verification, server idempotency/reconciliation, conflict transitions, durable cross-instance worker exclusion, retry/backoff scheduling, and end-to-end sync behavior.
 - **Future:** cursor update only after remote data commit.
 - Migration from each supported schema; migration failure must not silently erase user data.
 - Account/tenant scoping and sign-out policy (authentication/sign-out behavior is not implemented yet).
