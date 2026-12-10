@@ -25,7 +25,7 @@ Each question is tagged by topic, difficulty, expected answer time/depth, and re
 
 ## Timed interview rounds
 
-See the [timed-round index](timed-rounds/README.md): all seven timed rounds are available, from technical screening and live coding through system design, production incident, and behavioral/leadership practice.
+See the [timed-round index](timed-rounds/README.md) for all seven standalone sessions, and the [integrated mock loops](mock-loops/README.md) for full interview simulations and weak-area remediation.
 
 ## Mastery matrix
 

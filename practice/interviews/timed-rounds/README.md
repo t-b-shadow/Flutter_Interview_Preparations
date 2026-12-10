@@ -65,4 +65,4 @@ Next practice date:
 - [x] Add the architecture/system-design round.
 - [x] Add the production-incident round.
 - [x] Add the behavioral/leadership round.
-- [ ] Add integrated mock loops and weak-area remediation plans.
+- [x] Add [integrated mock loops and weak-area remediation plans](../mock-loops/README.md).

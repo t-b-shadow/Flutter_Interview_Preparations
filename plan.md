@@ -349,7 +349,7 @@ Not every section needs equal length. Avoid repeating material; cross-link to th
 - [x] Add observability and incident operations lab for telemetry, alerting, crash/performance signals, and runbooks.
 - [x] Add senior engineering practice lab for decision records, estimation, collaboration, mentoring, incident leadership, and truthful behavioral stories.
 - [ ] Add production/security/release/leadership labs and an end-to-end capstone.
-- [ ] Expand topic-tagged question banks and timed interview rounds.
+- [x] Expand topic-tagged question banks and timed interview rounds.
 - [x] Start Track G with a tagged interview collection index and Dart language/concurrency question bank.
 - [x] Add a tagged Flutter framework and internals question collection.
 - [x] Add a tagged state-management and server-state question collection.
@@ -370,5 +370,5 @@ Not every section needs equal length. Avoid repeating material; cross-link to th
 - [x] Add the architecture/system-design round.
 - [x] Add the production-incident round.
 - [x] Add the behavioral/leadership round.
-- [ ] Complete the remaining timed rounds and integrated mock loops.
+- [x] Complete all seven timed rounds and add integrated mock loops with weak-area remediation.
 - [ ] Verify examples against a declared Flutter/Dart SDK and re-review references.
