@@ -25,7 +25,7 @@ Each question is tagged by topic, difficulty, expected answer time/depth, and re
 
 ## Timed interview rounds
 
-Separate rounds are planned for recruiter/technical screen, Dart live coding, Flutter deep dive, debugging/code review, architecture/system design, production incident, and behavioral/leadership interviews. Each round will specify time, prompts, interviewer follow-ups, scoring rubric, and debrief checklist.
+See the [timed-round index](timed-rounds/README.md): the technical screen, Dart live-coding, and Flutter deep-dive rounds are available; debugging/code review, architecture/system design, production incident, and behavioral/leadership rounds remain planned.
 
 ## Mastery matrix
 

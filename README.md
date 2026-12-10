@@ -49,6 +49,7 @@ A staged, example-driven study guide for Dart and Flutter interviews, from core 
 - [Release and operations question collection](practice/interviews/10-release-and-operations.md)
 - [Mobile system design question collection](practice/interviews/11-system-design.md)
 - [Behavioral and leadership question collection](practice/interviews/12-behavioral-and-leadership.md)
+- [Timed interview rounds](practice/interviews/timed-rounds/README.md)
 - [References and further study](references.md)
 - [Content plan](plan.md)
 
