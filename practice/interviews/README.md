@@ -27,6 +27,10 @@ Each question is tagged by topic, difficulty, expected answer time/depth, and re
 
 See the [timed-round index](timed-rounds/README.md) for all seven standalone sessions, and the [integrated mock loops](mock-loops/README.md) for full interview simulations and weak-area remediation.
 
+## Capstone project
+
+The [FieldOps capstone](../capstone/README.md) provides an incremental implementation project with product requirements, architecture, tests, offline behavior, security/privacy, release, and senior-review milestones.
+
 ## Mastery matrix
 
 Use one evidence level per topic:

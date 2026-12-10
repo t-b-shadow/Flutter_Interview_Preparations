@@ -371,4 +371,5 @@ Not every section needs equal length. Avoid repeating material; cross-link to th
 - [x] Add the production-incident round.
 - [x] Add the behavioral/leadership round.
 - [x] Complete all seven timed rounds and add integrated mock loops with weak-area remediation.
-- [ ] Verify examples against a declared Flutter/Dart SDK and re-review references.
+- [x] Start the FieldOps capstone with a product brief, architecture/milestones, Android/iOS scaffold, and tested first UI slice.
+- [ ] Add the remaining capstone milestones and complete final SDK/reference review.

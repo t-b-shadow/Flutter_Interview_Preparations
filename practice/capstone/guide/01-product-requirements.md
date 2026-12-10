@@ -1,0 +1,137 @@
+# FieldOps Capstone — Product Requirements and Acceptance Criteria
+
+## 1. Product problem
+
+Field technicians receive assignments and complete work in locations where mobile connectivity may be slow or unavailable. A network-dependent form can lose work, while a locally saved form can be mistaken for an accepted submission. The application must make saved, pending, uploading, accepted, and failed states understandable and recoverable.
+
+The capstone focuses on mobile-client responsibilities and the contracts it needs from backend services. It does not implement a real service backend, identity provider, or payment flow.
+
+## 2. Users and primary jobs
+
+### Primary user: field technician
+
+- See work assigned to their authenticated account.
+- Open a work order and understand its site, instructions, and current status.
+- Record checklist answers, notes, and photo attachments while online or offline.
+- Know whether work is saved locally, awaiting sync, accepted, or blocked by a recoverable/permanent problem.
+- Resume safely after app restart, connectivity changes, or an update.
+
+### Supporting roles
+
+- **Dispatcher/manager:** assigns or reassigns work through the authoritative backend; outside the first mobile implementation.
+- **Support/operations:** needs privacy-safe diagnostics and a way to understand a sync issue without seeing sensitive field content.
+
+## 3. Initial scope
+
+### In scope
+
+- Android and iOS Flutter client.
+- Assigned-work-order list and detail view.
+- Checklist, notes, and photo attachment workflow in later milestones.
+- Cache-first access to previously synchronized work orders.
+- Durable local user actions and explicit pending/sync/error states.
+- Retry/reconciliation against a backend contract.
+- Accessibility, privacy, testing, observability, release compatibility, and operational recovery.
+
+### Not in initial scope
+
+- Implementing the backend, dispatcher web application, or identity provider.
+- Real customer records, real locations, or real image uploads.
+- Claiming guaranteed OS background execution or immediate delivery while offline.
+- Conflict-free multi-user editing of the same form without a defined product rule.
+- A production security certification or store release.
+
+## 4. Functional requirements
+
+### FR-1: Work-order list
+
+- Show work orders belonging to the signed-in account/tenant only.
+- Present a useful loading state, populated list, empty state, and recoverable error/retry state.
+- Indicate when cached information may be stale once real synchronization exists.
+- Do not show sample/demo work as if it came from a production server.
+
+### FR-2: Work-order detail
+
+- Show stable work-order identity, assignment/status, site/instructions, checklist progress, notes, and attachment state as those features are implemented.
+- Preserve user-entered data when moving between screens and when the app is interrupted.
+- Clearly distinguish server-owned assignment/status from locally edited draft content.
+
+### FR-3: Offline editing
+
+- A technician can edit a previously synchronized work order when offline, subject to the product's permission and assignment policy.
+- Each local change is persisted before the UI claims it is saved.
+- Local pending work is clearly distinct from server-accepted work.
+- On reconnect, eligible operations are submitted with stable logical identity and retry policy.
+- A timeout after a possible server acceptance is treated as an unknown outcome and reconciled; it is not blindly converted into a new operation.
+
+### FR-4: Conflict and reassignment
+
+- Server authorization and assignment are authoritative.
+- If a work order is reassigned while a device is offline, the client must not claim that a later submission was accepted without server confirmation.
+- The API must return a usable conflict/rejection state and enough version/context for an appropriate recovery path.
+- Product policy must decide whether a technician can retain a local draft after reassignment and how support/review handles it. The client must not discard it silently.
+
+### FR-5: Attachments
+
+- Attachments have explicit local/uploading/accepted/failed state.
+- Interrupted upload can resume or safely restart according to the backend protocol.
+- The client applies limits and user feedback for size/type and handles denied permissions gracefully.
+- Sensitive media follows an explicit retention/deletion policy and is not copied into logs or test fixtures.
+
+### FR-6: Authentication and account boundaries
+
+- Protected work-order data is scoped to the authenticated account and tenant.
+- Sign-out/account switch has an explicit policy for cached content and pending operations.
+- A pending action must never be sent using a different account's credentials.
+
+## 5. Quality attributes and measurable goals
+
+These are initial targets for discussion; validate them against product/device requirements before treating them as contractual service-level objectives.
+
+- **Reliability:** no acknowledged local draft disappears during normal process death/restart tests; duplicate delivery does not create duplicate server work.
+- **Clarity:** users can identify local/pending/accepted/failed states through text and semantics, not color alone.
+- **Accessibility:** interactive controls have meaningful labels, logical focus order, usable touch targets, and support text scaling/screen readers.
+- **Performance:** the first locally available work-order content appears without waiting for a network round trip; large lists and images are profiled on representative devices before optimization.
+- **Privacy/security:** least-privilege permissions, protected transport/storage as appropriate, minimal telemetry, no secrets or sensitive content in logs.
+- **Compatibility:** supported older clients and local schema versions are considered during API and migration rollout.
+- **Testability:** state transitions and sync outcomes can be exercised deterministically with fakes; device-only behavior is isolated behind platform boundaries.
+
+## 6. User-visible state vocabulary
+
+Use consistent labels across screens and notifications:
+
+| State | Meaning | Candidate user-facing message |
+|---|---|---|
+| Saved on device | Draft/operation is durable locally but has not been accepted by the service | “Saved on this device” |
+| Waiting to sync | Connectivity or policy currently prevents send | “Waiting to send” |
+| Sending | An upload/write attempt is in progress | “Sending…” |
+| Submitted | Server confirmed acceptance | “Submitted” |
+| Needs attention | Server rejected the operation or retry needs user action | Explain the next safe action without deleting the draft |
+| Status unknown | Request may have reached the server, but confirmation was not received | “Checking submission status” rather than prompting duplicate submission |
+
+The exact strings require product writing and localization review. The semantics are more important than these example labels.
+
+## 7. Important product decisions to confirm
+
+Before implementing offline writes, resolve:
+
+1. Can users continue editing after reassignment or permission revocation?
+2. Which fields are editable offline, and which require current server validation?
+3. How are conflicting drafts resolved or preserved for review?
+4. Are attachments uploaded before or with form submission? Can a report be accepted with some attachments pending?
+5. How long may sensitive data remain on-device, and what happens on sign-out or device loss?
+6. Which actions are allowed in background, and what delivery promise can the product make?
+7. What minimum app/API version window must remain compatible?
+
+Record answers in a decision log rather than burying assumptions in widget code.
+
+## 8. First-slice acceptance criteria (Milestone 1)
+
+The current first slice is deliberately narrower than the full product:
+
+- The Flutter app launches to an assigned work-order list using clearly identified synthetic in-memory data.
+- Selecting a row opens a detail route showing stable work-order identity and basic metadata.
+- Empty-list behavior is present and testable.
+- Core actions use standard accessible Material controls and semantic text; meaning is not conveyed only by color.
+- Widget tests verify the list, empty state, and navigation.
+- The UI and domain model do not claim that authentication, persistence, offline edits, or network sync exist.
