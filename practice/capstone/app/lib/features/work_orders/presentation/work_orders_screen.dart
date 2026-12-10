@@ -1,9 +1,108 @@
 import 'package:flutter/material.dart';
 
 import '../domain/work_order.dart';
+import '../domain/work_orders_repository.dart';
 
-class WorkOrdersScreen extends StatelessWidget {
-  const WorkOrdersScreen({super.key, this.workOrders = sampleWorkOrders});
+class WorkOrdersScreen extends StatefulWidget {
+  const WorkOrdersScreen({required this.repository, super.key});
+
+  final WorkOrdersRepository repository;
+
+  @override
+  State<WorkOrdersScreen> createState() => _WorkOrdersScreenState();
+}
+
+class _WorkOrdersScreenState extends State<WorkOrdersScreen> {
+  late Future<List<WorkOrder>> _workOrders;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadWorkOrders();
+  }
+
+  @override
+  void didUpdateWidget(covariant WorkOrdersScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.repository != oldWidget.repository) {
+      _loadWorkOrders();
+    }
+  }
+
+  void _loadWorkOrders() {
+    _workOrders = widget.repository.getAssignedWorkOrders();
+  }
+
+  void _retry() {
+    setState(_loadWorkOrders);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('FieldOps')),
+      body: FutureBuilder<List<WorkOrder>>(
+        future: _workOrders,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(
+              child: CircularProgressIndicator(
+                semanticsLabel: 'Loading work orders',
+              ),
+            );
+          }
+
+          if (snapshot.hasError) {
+            return _WorkOrdersErrorState(onRetry: _retry);
+          }
+
+          return _WorkOrdersList(workOrders: snapshot.data ?? const []);
+        },
+      ),
+    );
+  }
+}
+
+class _WorkOrdersErrorState extends StatelessWidget {
+  const _WorkOrdersErrorState({required this.onRetry});
+
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.cloud_off_outlined, size: 40),
+            const SizedBox(height: 12),
+            Text(
+              'Could not load work orders',
+              style: Theme.of(context).textTheme.titleMedium,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Check your connection and try again.',
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Try again'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _WorkOrdersList extends StatelessWidget {
+  const _WorkOrdersList({required this.workOrders});
 
   final List<WorkOrder> workOrders;
 
@@ -11,45 +110,39 @@ class WorkOrdersScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final itemCount = workOrders.isEmpty ? 2 : workOrders.length + 1;
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('FieldOps')),
-      body: ListView.builder(
-        padding: const EdgeInsets.all(16),
-        itemCount: itemCount,
-        itemBuilder: (context, index) {
-          if (index == 0) {
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Assigned work',
-                    style: Theme.of(context).textTheme.headlineSmall,
-                  ),
-                  const SizedBox(height: 4),
-                  Text('${workOrders.length} work orders'),
-                ],
-              ),
-            );
-          }
-
-          if (workOrders.isEmpty) {
-            return const Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Text('No work orders are available.'),
-              ),
-            );
-          }
-
-          final workOrder = workOrders[index - 1];
-          return WorkOrderCard(
-            key: ValueKey(workOrder.id),
-            workOrder: workOrder,
+    return ListView.builder(
+      padding: const EdgeInsets.all(16),
+      itemCount: itemCount,
+      itemBuilder: (context, index) {
+        if (index == 0) {
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Assigned work',
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+                const SizedBox(height: 4),
+                Text('${workOrders.length} work orders'),
+              ],
+            ),
           );
-        },
-      ),
+        }
+
+        if (workOrders.isEmpty) {
+          return const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text('No work orders are available.'),
+            ),
+          );
+        }
+
+        final workOrder = workOrders[index - 1];
+        return WorkOrderCard(key: ValueKey(workOrder.id), workOrder: workOrder);
+      },
     );
   }
 }

@@ -8,6 +8,7 @@ This is a learning project, not a production-ready field-service product. The ca
 
 - **Milestone 0 — Product and architecture brief:** documented.
 - **Milestone 1 — Flutter app shell and work-order list/detail slice:** implemented with in-memory sample data; `flutter analyze` and widget tests pass.
+- **Milestone 2 — Repository boundary and screen states:** implemented with an injectable demo repository; loading, empty, error, retry, and data states have widget coverage.
 - **Not implemented yet:** authentication, remote APIs, persistence, offline queue/sync, photo handling, notifications, production telemetry, signing, and deployment.
 
 The current app must not be presented as having real offline support or persistence. Its work orders are demonstration data held in memory.
@@ -38,17 +39,17 @@ The project was scaffolded with Flutter **3.47.8** and Dart **3.13.7** in the pr
 
 ## Milestone overview
 
-| Milestone | Scope                                                                                                              | Status                                  |
-| --------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------- |
-| 0         | Product brief, scope, risks, and architecture plan                                                                 | Complete                                |
-| 1         | App shell, accessible work-order list, and detail route using fake in-memory data                                  | Scaffolded; validate with analyze/tests |
-| 2         | Domain/use-case boundaries, repository contract, deterministic fake repository, loading/empty/error/retry states   | Planned                                 |
-| 3         | Local persistence, schema/version strategy, cache-first reads                                                      | Planned                                 |
-| 4         | Durable offline checklist/note commands, outbox, idempotency, sync and conflict states                             | Planned                                 |
-| 5         | Photo capture/selection, protected local lifecycle, resumable upload design and tests                              | Planned                                 |
-| 6         | Authentication/session boundaries, deep links, lifecycle/background constraints, accessibility/localization review | Planned                                 |
-| 7         | Integration/contract tests, CI quality gates, observability, security/privacy review                               | Planned                                 |
-| 8         | Release strategy, compatibility/rollback, final system-design and code-review exercise                             | Planned                                 |
+| Milestone | Scope                                                                                                              | Status   |
+| --------- | ------------------------------------------------------------------------------------------------------------------ | -------- |
+| 0         | Product brief, scope, risks, and architecture plan                                                                 | Complete |
+| 1         | App shell, accessible work-order list, and detail route using fake in-memory data                                  | Complete |
+| 2         | Repository contract, demo implementation, loading/empty/error/retry states                                         | Complete |
+| 3         | Local persistence, schema/version strategy, cache-first reads                                                      | Planned  |
+| 4         | Durable offline checklist/note commands, outbox, idempotency, sync and conflict states                             | Planned  |
+| 5         | Photo capture/selection, protected local lifecycle, resumable upload design and tests                              | Planned  |
+| 6         | Authentication/session boundaries, deep links, lifecycle/background constraints, accessibility/localization review | Planned  |
+| 7         | Integration/contract tests, CI quality gates, observability, security/privacy review                               | Planned  |
+| 8         | Release strategy, compatibility/rollback, final system-design and code-review exercise                             | Planned  |
 
 ## Capstone rules
 

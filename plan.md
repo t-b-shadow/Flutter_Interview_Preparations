@@ -372,4 +372,5 @@ Not every section needs equal length. Avoid repeating material; cross-link to th
 - [x] Add the behavioral/leadership round.
 - [x] Complete all seven timed rounds and add integrated mock loops with weak-area remediation.
 - [x] Start the FieldOps capstone with a product brief, architecture/milestones, Android/iOS scaffold, and tested first UI slice.
+- [x] Add the FieldOps repository boundary, demo implementation, and loading/empty/error/retry states with widget tests.
 - [ ] Add the remaining capstone milestones and complete final SDK/reference review.
