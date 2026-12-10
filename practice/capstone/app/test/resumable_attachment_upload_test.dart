@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:field_ops_capstone/features/attachments/attachment.dart';
+import 'package:field_ops_capstone/features/observability/privacy_safe_diagnostics.dart';
 import 'package:field_ops_capstone/features/attachments/attachment_store.dart';
 import 'package:field_ops_capstone/features/attachments/resumable_attachment_upload.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,10 +27,12 @@ void main() {
       ),
     );
     final transport = _FakeResumableTransport(failAtOffset: 4);
+    final diagnosticSink = _RecordingDiagnosticSink();
     final coordinator = ResumableAttachmentUploadCoordinator(
       store: store,
       transport: transport,
       chunkSize: 4,
+      diagnostics: PrivacySafeDiagnostics(sink: diagnosticSink),
     );
 
     await expectLater(coordinator.upload('attachment-1'), throwsStateError);
@@ -47,6 +50,15 @@ void main() {
     expect(resumed.uploadState, AttachmentUploadState.uploaded);
     expect(resumed.uploadedBytes, 10);
     expect(resumed.remoteAttachmentId, 'remote-attachment-1');
+    expect(diagnosticSink.events.map((event) => event.outcome), [
+      DiagnosticOutcome.failed,
+      DiagnosticOutcome.completed,
+    ]);
+    expect(diagnosticSink.events.last.resumed, isTrue);
+    expect(
+      diagnosticSink.events.last.attachmentSize,
+      AttachmentSizeBucket.upTo256KiB,
+    );
   });
 
   test(
@@ -85,6 +97,13 @@ void main() {
       );
     },
   );
+}
+
+class _RecordingDiagnosticSink implements SafeDiagnosticSink {
+  final events = <SafeDiagnosticEvent>[];
+
+  @override
+  void record(SafeDiagnosticEvent event) => events.add(event);
 }
 
 class _MemoryAttachmentStore implements WorkOrderAttachmentStore {

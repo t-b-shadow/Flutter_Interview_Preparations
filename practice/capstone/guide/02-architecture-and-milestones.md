@@ -155,6 +155,7 @@ Operating-system background execution is best-effort and platform-controlled. De
 - **Implemented locally:** demo session switching with scoped service disposal, strict custom-scheme/path parsing, active-account link resolution, lifecycle UI masking, and large-text/session widget coverage. This is not a real identity provider; no account-bound transport is configured, and no cached data is purged at sign-out.
 - Application-support storage is not encryption; test on-device lifecycle, backup policy, key management, retention, and remote deletion before production.
 - UI copy is currently English-only; translated resources, RTL, locale-aware formatting, and device screen-reader review remain open.
+- **Implemented locally:** CI workflow definition, privacy-safe bounded diagnostic events with a no-op default, and local contract tests for auth-required behavior, HTTPS-only non-loopback endpoints, redirects, oversized/malformed responses, and idempotent replay. Hosted CI and production sink behavior are not verified.
 
 ### Widget tests
 
@@ -191,9 +192,11 @@ For each milestone, verify:
 - Request camera/photo/location permissions only when a selected feature needs them and explain purpose in context.
 - Protect sensitive local files and transport according to platform and backend policy; define encryption/key lifecycle rather than assuming a storage package is sufficient.
 - Avoid logging work-order text, notes, images, precise location, tokens, or unbounded identifiers.
-- Threat-model deep links, notification payloads, imported attachments, and authorization changes before implementing them.
+- Keep threat-modeling deep links, notification payloads, imported attachments, and authorization changes as their contracts evolve; a route parser is not an authorization control.
 
 ## 8. Observability and operations plan
+
+The capstone now has `PrivacySafeDiagnostics`, an allowlisted event model for sync-run and attachment-upload outcomes. It records only bounded outcome enums, count buckets, size buckets, and a resumed flag—never IDs, account names, paths, tokens, request bodies, or free-form errors. Coordinator integration is opt-in and defaults to `NoopDiagnosticSink`; no telemetry leaves the demo. A production sink still needs privacy/legal review, sampling/retention policy, consent/notice where required, and tests proving redaction at the sink boundary.
 
 When backend integration exists, collect only privacy-reviewed, necessary signals, such as:
 
@@ -217,7 +220,7 @@ Incrementally add a CI pipeline that:
 6. Exercises upgrade/migration paths before a release that changes local schema.
 7. Uses staged exposure, compatible server contracts, health guardrails, and a mitigation plan that accounts for installed mobile binaries and pending local operations.
 
-The generated app currently has only the default single flavor and no release automation. Do not imply these controls are implemented until the relevant milestone is complete and verified.
+The repository now has a GitHub Actions workflow for locked dependency resolution, format/analyze/test-with-coverage, Android debug build, and iOS no-code-sign build. It uses read-only repository permissions and no secrets. The hosted workflow has not yet been run in this workspace; action references should be pinned to reviewed full commit SHAs and updated deliberately before production use. Release signing, flavors, deployment, staged rollout, and rollback automation remain future work.
 
 ## 10. Milestones and exit criteria
 
@@ -230,7 +233,7 @@ The generated app currently has only the default single flavor and no release au
 | 4 — Offline writes     | Draft/outbox, stable operation identity, sync/reconcile                            | Deterministic tests for retries, unknown outcomes, process restart, conflicts                                                        |
 | 5 — Attachments        | Picker/local file lifecycle, scoped metadata, resumable upload boundary            | Local tests cover cancellation, interruption, cleanup, account scope and contract; real permission/backend/device checks remain open |
 | 6 — Auth/lifecycle     | Demo session boundary, safe links, lifecycle/privacy and accessibility review      | Tests cover scope switch/disposal, link allowlist, inactive masking and large text; real auth and device review remain open          |
-| 7 — Quality/operations | CI, contract/integration tests, privacy review, telemetry/runbook                  | Release checks and incident drill are reproducible                                                                                   |
+| 7 — Quality/operations | CI workflow, local contract/security tests, privacy-safe diagnostics and review    | Local gates pass; hosted jobs, production telemetry sink, device review and incident drill remain open                               |
 | 8 — Senior review      | ADRs, trade-off review, performance/accessibility/security checks                  | Candidate can defend decisions, limits, and rollout/recovery plan                                                                    |
 
 ## 11. Decision log template

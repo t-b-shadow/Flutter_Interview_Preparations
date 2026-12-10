@@ -166,7 +166,22 @@ Not yet accepted as production behavior:
 - Android/iOS cold/warm link delivery, process death, permission flows, screen-reader behavior on devices, and lifecycle/background task scheduling need device QA. Background execution remains best-effort.
 - UI copy remains English-only; extracted localization resources, translation, RTL review, and locale-specific formatting are future work.
 
-## 10. First-slice acceptance criteria (Milestone 1)
+## 10. Milestone 7 client-slice evidence and remaining acceptance
+
+Implemented locally:
+
+- GitHub Actions workflow resolves the committed lockfile, checks formatting and analysis, runs tests with coverage, and builds unsigned Android/iOS artifacts. The workflow has not yet run on the hosted GitHub service.
+- Sync and attachment coordinators can emit typed privacy-safe diagnostic events. Default behavior is no-op; events contain only finite outcome enums and bounded counts/size buckets, not account/work-order IDs, text, media paths, tokens, or raw errors.
+- Local HTTP contract tests cover HTTPS endpoint restrictions, missing credentials, redirects, malformed/oversized responses, idempotency replay, and outcome mapping.
+
+Still open:
+
+- Run and maintain the workflow in the actual repository host; pin third-party actions to reviewed immutable revisions before production use.
+- Define a production telemetry backend, owner, sampling/retention, privacy/legal review, access control, consent/notice requirements, dashboards, and incident runbooks. No telemetry is sent by this demo.
+- Verify endpoint/token binding, service authorization, and upload contracts against a real backend. Local test doubles do not establish server security or availability.
+- Complete device-level Android/iOS testing, secret/dependency scanning and release-signing controls; no release pipeline or production security certification is present.
+
+## 11. First-slice acceptance criteria (Milestone 1)
 
 The current first slice is deliberately narrower than the full product:
 

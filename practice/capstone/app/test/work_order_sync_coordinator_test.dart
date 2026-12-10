@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:field_ops_capstone/features/observability/privacy_safe_diagnostics.dart';
 import 'package:field_ops_capstone/features/work_orders/application/work_order_sync_coordinator.dart';
 import 'package:field_ops_capstone/features/work_orders/data/sqlite_work_orders_repository.dart';
 import 'package:field_ops_capstone/features/work_orders/domain/work_order_draft.dart';
@@ -16,13 +17,22 @@ void main() {
       const WorkOrderSyncResponse.accepted(),
       const WorkOrderSyncResponse.accepted(),
     ]);
+    final diagnosticSink = _RecordingDiagnosticSink();
     final coordinator = WorkOrderSyncCoordinator(
       store: store,
       transport: transport,
+      diagnostics: PrivacySafeDiagnostics(sink: diagnosticSink),
     );
 
     final report = await coordinator.syncPendingOperations();
 
+    expect(diagnosticSink.events, hasLength(1));
+    expect(diagnosticSink.events.single.type, DiagnosticEventType.syncRun);
+    expect(diagnosticSink.events.single.outcome, DiagnosticOutcome.completed);
+    expect(
+      diagnosticSink.events.single.attemptedCount,
+      DiagnosticCountBucket.twoToFive,
+    );
     expect(report.attemptedCount, 2);
     expect(report.acceptedCount, 2);
     expect(report.stoppingOutcome, isNull);
@@ -501,6 +511,13 @@ PendingWorkOrderOperation _operation(String id) => PendingWorkOrderOperation(
   createdAt: DateTime.utc(2026),
   note: 'Synthetic note',
 );
+
+class _RecordingDiagnosticSink implements SafeDiagnosticSink {
+  final events = <SafeDiagnosticEvent>[];
+
+  @override
+  void record(SafeDiagnosticEvent event) => events.add(event);
+}
 
 class _FakeSyncStore implements WorkOrderSyncStore {
   _FakeSyncStore(this.operations);

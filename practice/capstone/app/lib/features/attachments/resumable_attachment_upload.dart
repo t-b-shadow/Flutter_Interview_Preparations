@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math';
 
+import '../observability/privacy_safe_diagnostics.dart';
 import 'attachment.dart';
 import 'attachment_store.dart';
 
@@ -37,6 +38,7 @@ class ResumableAttachmentUploadCoordinator {
     required this.store,
     required this.transport,
     this.chunkSize = 256 * 1024,
+    this.diagnostics = const PrivacySafeDiagnostics(),
   }) {
     if (chunkSize <= 0) throw ArgumentError.value(chunkSize, 'chunkSize');
   }
@@ -44,12 +46,36 @@ class ResumableAttachmentUploadCoordinator {
   final WorkOrderAttachmentStore store;
   final ResumableAttachmentTransport transport;
   final int chunkSize;
+  final PrivacySafeDiagnostics diagnostics;
 
   Future<WorkOrderAttachment> upload(String attachmentId) async {
-    final foundAttachment = await store.getAttachment(attachmentId);
-    if (foundAttachment == null) {
-      throw StateError('The attachment is no longer available.');
+    WorkOrderAttachment? startingAttachment;
+    try {
+      startingAttachment = await store.getAttachment(attachmentId);
+      if (startingAttachment == null) {
+        throw StateError('The attachment is no longer available.');
+      }
+      final result = await _upload(attachmentId, startingAttachment);
+      diagnostics.recordAttachmentUpload(
+        sizeBytes: result.sizeBytes,
+        resumed: startingAttachment.uploadSessionId != null,
+        succeeded: true,
+      );
+      return result;
+    } catch (_) {
+      diagnostics.recordAttachmentUpload(
+        sizeBytes: startingAttachment?.sizeBytes ?? 0,
+        resumed: startingAttachment?.uploadSessionId != null,
+        succeeded: false,
+      );
+      rethrow;
     }
+  }
+
+  Future<WorkOrderAttachment> _upload(
+    String attachmentId,
+    WorkOrderAttachment foundAttachment,
+  ) async {
     var attachment = foundAttachment;
     if (attachment.uploadState == AttachmentUploadState.uploaded) {
       return attachment;

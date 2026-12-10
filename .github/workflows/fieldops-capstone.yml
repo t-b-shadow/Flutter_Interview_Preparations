@@ -1,0 +1,90 @@
+name: FieldOps capstone quality gates
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/fieldops-capstone.yml'
+      - 'practice/capstone/**'
+  push:
+    paths:
+      - '.github/workflows/fieldops-capstone.yml'
+      - 'practice/capstone/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fieldops-capstone-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flutter-quality-and-android:
+    name: Format, analyze, test, and Android debug build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: practice/capstone/app
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.8'
+          channel: stable
+          cache: true
+
+      - name: Resolve locked dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Check formatting
+        run: dart format --output=none --set-exit-if-changed lib test
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Run tests with coverage
+        run: flutter test --coverage
+
+      - name: Build Android debug artifact
+        run: flutter build apk --debug
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fieldops-lcov
+          path: practice/capstone/app/coverage/lcov.info
+          if-no-files-found: ignore
+          retention-days: 14
+
+  ios-build:
+    name: iOS no-code-sign build
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: practice/capstone/app
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.8'
+          channel: stable
+          cache: true
+
+      - name: Resolve locked dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Build iOS without code signing
+        run: flutter build ios --no-codesign

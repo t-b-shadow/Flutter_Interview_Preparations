@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import '../../observability/privacy_safe_diagnostics.dart';
 import '../domain/work_order_sync.dart';
 
 /// Sends durable operations in repository order and records every result.
@@ -16,6 +17,7 @@ class WorkOrderSyncCoordinator {
     DateTime Function()? clock,
     String? leaseOwnerId,
     this.leaseDuration = const Duration(minutes: 2),
+    this.diagnostics = const PrivacySafeDiagnostics(),
   }) : retryPolicy = retryPolicy ?? RetryBackoffPolicy(),
        _clock = clock ?? DateTime.now,
        _leaseOwnerId = leaseOwnerId ?? _newLeaseOwnerId() {
@@ -31,11 +33,23 @@ class WorkOrderSyncCoordinator {
   final WorkOrderSyncTransport transport;
   final RetryBackoffPolicy retryPolicy;
   final Duration leaseDuration;
+  final PrivacySafeDiagnostics diagnostics;
   final DateTime Function() _clock;
   final String _leaseOwnerId;
   bool _isRunning = false;
 
   Future<WorkOrderSyncRunReport> syncPendingOperations() async {
+    try {
+      final report = await _runSyncPendingOperations();
+      diagnostics.recordSyncRun(report);
+      return report;
+    } catch (_) {
+      diagnostics.recordSyncFailure();
+      rethrow;
+    }
+  }
+
+  Future<WorkOrderSyncRunReport> _runSyncPendingOperations() async {
     if (_isRunning) {
       return const WorkOrderSyncRunReport(
         attemptedCount: 0,
