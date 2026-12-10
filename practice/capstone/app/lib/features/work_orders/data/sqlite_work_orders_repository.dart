@@ -17,11 +17,12 @@ class SqliteWorkOrdersRepository
     required this._operationIdFactory,
   });
 
-  static const int schemaVersion = 5;
+  static const int schemaVersion = 8;
   static const String _tableName = 'work_orders';
   static const String _draftsTableName = 'work_order_drafts';
   static const String _checklistAnswersTableName = 'checklist_answers';
   static const String _outboxTableName = 'outbox';
+  static const String _syncLeasesTableName = 'sync_leases';
 
   final sqflite.Database _database;
   final String _accountScopeId;
@@ -122,12 +123,16 @@ class SqliteWorkOrdersRepository
         'account_scope_id': _accountScopeId,
         'work_order_id': workOrderId,
         'note': note,
-        'sync_state': DraftSyncState.pendingSync.name,
+        'sync_state': WorkOrderSyncState.pendingSync.name,
         'operation_id': operationId,
         'updated_at': timestamp,
       }, conflictAlgorithm: sqflite.ConflictAlgorithm.replace);
 
-      final outboxValues = {'payload_json': payload, 'status': 'pending'};
+      final outboxValues = {
+        'payload_json': payload,
+        'status': 'pending',
+        'next_attempt_at': null,
+      };
       if (existingOperation == null) {
         await transaction.insert(_outboxTableName, {
           'operation_id': operationId,
@@ -151,33 +156,56 @@ class SqliteWorkOrdersRepository
         workOrderId: workOrderId,
         note: note,
         operationId: operationId,
-        syncState: DraftSyncState.pendingSync,
+        syncState: WorkOrderSyncState.pendingSync,
         updatedAt: now,
       );
     });
   }
 
   @override
-  Future<Map<String, bool>> getChecklistAnswers(String workOrderId) async {
+  Future<Map<String, ChecklistAnswer>> getChecklistAnswers(
+    String workOrderId,
+  ) async {
     final rows = await _database.query(
       _checklistAnswersTableName,
-      columns: ['item_id', 'is_complete'],
+      columns: [
+        'item_id',
+        'is_complete',
+        'sync_state',
+        'reason_code',
+        'server_is_complete',
+      ],
       where: 'account_scope_id = ? AND work_order_id = ?',
       whereArgs: [_accountScopeId, workOrderId],
     );
 
     return Map.fromEntries(
-      rows.map(
-        (row) => MapEntry(
+      rows.map((row) {
+        final syncStateName = row['sync_state']! as String;
+        final syncState = WorkOrderSyncState.values.firstWhere(
+          (value) => value.name == syncStateName,
+          orElse: () => throw FormatException(
+            'Unsupported checklist answer state: $syncStateName',
+          ),
+        );
+        return MapEntry(
           row['item_id']! as String,
-          row['is_complete']! as int == 1,
-        ),
-      ),
+          ChecklistAnswer(
+            isComplete: row['is_complete']! as int == 1,
+            syncState: syncState,
+            reasonCode: row['reason_code'] as String?,
+            serverIsComplete: switch (row['server_is_complete']) {
+              null => null,
+              final value => value as int == 1,
+            },
+          ),
+        );
+      }),
     );
   }
 
   @override
-  Future<void> setChecklistItemCompletion({
+  Future<ChecklistAnswer> setChecklistItemCompletion({
     required String workOrderId,
     required String itemId,
     required bool isComplete,
@@ -222,13 +250,20 @@ class SqliteWorkOrdersRepository
           'work_order_id': workOrderId,
           'item_id': itemId,
           'is_complete': isComplete ? 1 : 0,
+          'sync_state': WorkOrderSyncState.pendingSync.name,
+          'reason_code': null,
+          'server_is_complete': null,
           'operation_id': operationId,
           'updated_at': timestamp,
         },
         conflictAlgorithm: sqflite.ConflictAlgorithm.replace,
       );
 
-      final outboxValues = {'payload_json': payload, 'status': 'pending'};
+      final outboxValues = {
+        'payload_json': payload,
+        'status': 'pending',
+        'next_attempt_at': null,
+      };
       if (existingOperation == null) {
         await transaction.insert(_outboxTableName, {
           'operation_id': operationId,
@@ -248,6 +283,139 @@ class SqliteWorkOrdersRepository
           whereArgs: [operationId, _accountScopeId],
         );
       }
+
+      return ChecklistAnswer(
+        isComplete: isComplete,
+        syncState: WorkOrderSyncState.pendingSync,
+      );
+    });
+  }
+
+  @override
+  Future<bool> acquireSyncLease({
+    required String ownerId,
+    required DateTime now,
+    required DateTime expiresAt,
+  }) async {
+    _validateIdentifier(ownerId, 'ownerId');
+    if (!expiresAt.isAfter(now)) {
+      throw ArgumentError('A sync lease expiry must be in the future.');
+    }
+
+    return _database.transaction((transaction) async {
+      await transaction.rawInsert(
+        '''
+        INSERT INTO $_syncLeasesTableName (
+          account_scope_id, owner_id, expires_at
+        ) VALUES (?, ?, ?)
+        ON CONFLICT(account_scope_id) DO UPDATE SET
+          owner_id = excluded.owner_id,
+          expires_at = excluded.expires_at
+        WHERE $_syncLeasesTableName.expires_at <= ?
+          OR $_syncLeasesTableName.owner_id = ?
+        ''',
+        [
+          _accountScopeId,
+          ownerId,
+          expiresAt.toUtc().millisecondsSinceEpoch,
+          now.toUtc().millisecondsSinceEpoch,
+          ownerId,
+        ],
+      );
+      final rows = await transaction.query(
+        _syncLeasesTableName,
+        columns: ['owner_id'],
+        where: 'account_scope_id = ?',
+        whereArgs: [_accountScopeId],
+        limit: 1,
+      );
+      final acquired = rows.single['owner_id'] == ownerId;
+      if (acquired) {
+        await transaction.update(
+          _outboxTableName,
+          {
+            'status': 'outcome_unknown',
+            'reason_code': 'worker_interrupted',
+            'next_attempt_at': null,
+          },
+          where: 'account_scope_id = ? AND status = ?',
+          whereArgs: [_accountScopeId, 'sending'],
+        );
+      }
+      return acquired;
+    });
+  }
+
+  @override
+  Future<void> releaseSyncLease(String ownerId) async {
+    _validateIdentifier(ownerId, 'ownerId');
+    await _database.delete(
+      _syncLeasesTableName,
+      where: 'account_scope_id = ? AND owner_id = ?',
+      whereArgs: [_accountScopeId, ownerId],
+    );
+  }
+
+  @override
+  Future<ChecklistAnswer> useServerChecklistValue({
+    required String workOrderId,
+    required String itemId,
+  }) {
+    _validateIdentifier(workOrderId, 'workOrderId');
+    _validateIdentifier(itemId, 'itemId');
+
+    return _database.transaction((transaction) async {
+      final rows = await transaction.query(
+        _checklistAnswersTableName,
+        columns: ['server_is_complete', 'operation_id'],
+        where: '''
+          account_scope_id = ? AND work_order_id = ? AND item_id = ?
+          AND sync_state = ? AND server_is_complete IS NOT NULL
+        ''',
+        whereArgs: [
+          _accountScopeId,
+          workOrderId,
+          itemId,
+          WorkOrderSyncState.needsAttention.name,
+        ],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        throw StateError('No server checklist value is available to use.');
+      }
+
+      final row = rows.single;
+      final serverIsComplete = row['server_is_complete']! as int == 1;
+      final operationId = row['operation_id']! as String;
+      final changedRows = await transaction.update(
+        _checklistAnswersTableName,
+        {
+          'is_complete': serverIsComplete ? 1 : 0,
+          'sync_state': WorkOrderSyncState.accepted.name,
+          'reason_code': null,
+          'updated_at': DateTime.now().toUtc().millisecondsSinceEpoch,
+        },
+        where: '''
+          account_scope_id = ? AND work_order_id = ? AND item_id = ?
+          AND operation_id = ? AND sync_state = ?
+        ''',
+        whereArgs: [
+          _accountScopeId,
+          workOrderId,
+          itemId,
+          operationId,
+          WorkOrderSyncState.needsAttention.name,
+        ],
+      );
+      if (changedRows != 1) {
+        throw StateError('The checklist answer changed during resolution.');
+      }
+
+      return ChecklistAnswer(
+        isComplete: serverIsComplete,
+        syncState: WorkOrderSyncState.accepted,
+        serverIsComplete: serverIsComplete,
+      );
     });
   }
 
@@ -264,16 +432,23 @@ class SqliteWorkOrdersRepository
   }
 
   @override
-  Future<void> recordAttemptStarted(String operationId) async {
+  Future<void> recordAttemptStarted(String operationId, {DateTime? now}) async {
     _validateIdentifier(operationId, 'operationId');
     final changedRows = await _database.rawUpdate(
       '''
       UPDATE $_outboxTableName
-      SET attempt_count = attempt_count + 1
+      SET attempt_count = attempt_count + 1, status = 'sending'
       WHERE operation_id = ? AND account_scope_id = ?
         AND status IN (?, ?)
+        AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
       ''',
-      [operationId, _accountScopeId, 'pending', 'outcome_unknown'],
+      [
+        operationId,
+        _accountScopeId,
+        'pending',
+        'outcome_unknown',
+        (now ?? DateTime.now()).toUtc().millisecondsSinceEpoch,
+      ],
     );
     if (changedRows != 1) {
       throw StateError('The work-order operation is no longer eligible.');
@@ -283,19 +458,26 @@ class SqliteWorkOrdersRepository
   @override
   Future<void> recordOutcome(
     String operationId,
-    WorkOrderSyncResponse response,
-  ) {
+    WorkOrderSyncResponse response, {
+    DateTime? retryAt,
+  }) {
     _validateIdentifier(operationId, 'operationId');
 
     return _database.transaction((transaction) async {
       final rows = await transaction.query(
         _outboxTableName,
-        columns: ['operation_type', 'work_order_id'],
+        columns: ['operation_type', 'work_order_id', 'entity_id'],
         where: '''
           operation_id = ? AND account_scope_id = ?
-          AND status IN (?, ?)
+          AND status IN (?, ?, ?)
         ''',
-        whereArgs: [operationId, _accountScopeId, 'pending', 'outcome_unknown'],
+        whereArgs: [
+          operationId,
+          _accountScopeId,
+          'pending',
+          'outcome_unknown',
+          'sending',
+        ],
         limit: 1,
       );
       if (rows.isEmpty) {
@@ -312,12 +494,22 @@ class SqliteWorkOrdersRepository
       };
       final changedRows = await transaction.update(
         _outboxTableName,
-        {'status': status, 'reason_code': response.reasonCode},
+        {
+          'status': status,
+          'reason_code': response.reasonCode,
+          'next_attempt_at': retryAt?.toUtc().millisecondsSinceEpoch,
+        },
         where: '''
           operation_id = ? AND account_scope_id = ?
-          AND status IN (?, ?)
+          AND status IN (?, ?, ?)
         ''',
-        whereArgs: [operationId, _accountScopeId, 'pending', 'outcome_unknown'],
+        whereArgs: [
+          operationId,
+          _accountScopeId,
+          'pending',
+          'outcome_unknown',
+          'sending',
+        ],
       );
       if (changedRows != 1) {
         throw StateError('The work-order operation changed while syncing.');
@@ -325,10 +517,13 @@ class SqliteWorkOrdersRepository
 
       if (operationType == 'save_note') {
         final syncState = switch (response.outcome) {
-          WorkOrderSyncOutcome.accepted => DraftSyncState.accepted,
-          WorkOrderSyncOutcome.retryableFailure => DraftSyncState.pendingSync,
-          WorkOrderSyncOutcome.outcomeUnknown => DraftSyncState.outcomeUnknown,
-          WorkOrderSyncOutcome.needsAttention => DraftSyncState.needsAttention,
+          WorkOrderSyncOutcome.accepted => WorkOrderSyncState.accepted,
+          WorkOrderSyncOutcome.retryableFailure =>
+            WorkOrderSyncState.pendingSync,
+          WorkOrderSyncOutcome.outcomeUnknown =>
+            WorkOrderSyncState.outcomeUnknown,
+          WorkOrderSyncOutcome.needsAttention =>
+            WorkOrderSyncState.needsAttention,
         };
         await transaction.update(
           _draftsTableName,
@@ -337,6 +532,34 @@ class SqliteWorkOrdersRepository
             account_scope_id = ? AND work_order_id = ? AND operation_id = ?
           ''',
           whereArgs: [_accountScopeId, workOrderId, operationId],
+        );
+      } else if (operationType == 'set_checklist_item') {
+        final entityId = rows.single['entity_id']! as String;
+        final syncState = switch (response.outcome) {
+          WorkOrderSyncOutcome.accepted => WorkOrderSyncState.accepted,
+          WorkOrderSyncOutcome.retryableFailure =>
+            WorkOrderSyncState.pendingSync,
+          WorkOrderSyncOutcome.outcomeUnknown =>
+            WorkOrderSyncState.outcomeUnknown,
+          WorkOrderSyncOutcome.needsAttention =>
+            WorkOrderSyncState.needsAttention,
+        };
+        await transaction.update(
+          _checklistAnswersTableName,
+          {
+            'sync_state': syncState.name,
+            'reason_code': response.reasonCode,
+            'server_is_complete': response.serverChecklistValue == null
+                ? null
+                : response.serverChecklistValue!
+                ? 1
+                : 0,
+          },
+          where: '''
+            account_scope_id = ? AND work_order_id = ? AND item_id = ?
+            AND operation_id = ?
+          ''',
+          whereArgs: [_accountScopeId, workOrderId, entityId, operationId],
         );
       }
     });
@@ -413,6 +636,7 @@ class SqliteWorkOrdersRepository
       includeChecklist: true,
       includeSyncOutcome: true,
     );
+    await _createSyncLeasesTable(database);
   }
 
   static Future<void> _onUpgrade(
@@ -441,7 +665,7 @@ class SqliteWorkOrdersRepository
       await database.execute(
         'ALTER TABLE $_outboxTableName ADD COLUMN entity_id TEXT',
       );
-      await _createChecklistAnswersTable(database);
+      await _createChecklistAnswersTable(database, includeSyncOutcome: false);
       await database.execute('''
         CREATE UNIQUE INDEX outbox_one_pending_checklist_item
         ON $_outboxTableName (account_scope_id, work_order_id, entity_id)
@@ -452,6 +676,28 @@ class SqliteWorkOrdersRepository
       await database.execute(
         'ALTER TABLE $_outboxTableName ADD COLUMN reason_code TEXT',
       );
+    }
+    if (oldVersion < 6 && newVersion >= 6) {
+      await database.execute('''
+        ALTER TABLE $_checklistAnswersTableName
+        ADD COLUMN sync_state TEXT NOT NULL DEFAULT 'pendingSync'
+      ''');
+      await database.execute('''
+        ALTER TABLE $_checklistAnswersTableName ADD COLUMN reason_code TEXT
+      ''');
+    }
+    if (oldVersion < 7 && newVersion >= 7) {
+      await database.execute('''
+        ALTER TABLE $_outboxTableName ADD COLUMN next_attempt_at INTEGER
+      ''');
+      await _createSyncLeasesTable(database);
+    }
+    if (oldVersion < 8 && newVersion >= 8) {
+      await database.execute('''
+        ALTER TABLE $_checklistAnswersTableName
+        ADD COLUMN server_is_complete INTEGER
+        CHECK (server_is_complete IS NULL OR server_is_complete IN (0, 1))
+      ''');
     }
   }
 
@@ -479,6 +725,7 @@ class SqliteWorkOrdersRepository
         operation_type TEXT NOT NULL,
         ${includeChecklist ? 'entity_id TEXT,' : ''}
         ${includeSyncOutcome ? 'reason_code TEXT,' : ''}
+        ${includeSyncOutcome ? 'next_attempt_at INTEGER,' : ''}
         payload_json TEXT NOT NULL,
         status TEXT NOT NULL,
         attempt_count INTEGER NOT NULL DEFAULT 0,
@@ -495,7 +742,10 @@ class SqliteWorkOrdersRepository
       WHERE status = 'pending' AND operation_type = 'save_note'
     ''');
     if (includeChecklist) {
-      await _createChecklistAnswersTable(database);
+      await _createChecklistAnswersTable(
+        database,
+        includeSyncOutcome: includeSyncOutcome,
+      );
       await database.execute('''
         CREATE UNIQUE INDEX outbox_one_pending_checklist_item
         ON $_outboxTableName (account_scope_id, work_order_id, entity_id)
@@ -504,15 +754,27 @@ class SqliteWorkOrdersRepository
     }
   }
 
+  static Future<void> _createSyncLeasesTable(sqflite.Database database) async {
+    await database.execute('''
+      CREATE TABLE $_syncLeasesTableName (
+        account_scope_id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+      )
+    ''');
+  }
+
   static Future<void> _createChecklistAnswersTable(
-    sqflite.Database database,
-  ) async {
+    sqflite.Database database, {
+    required bool includeSyncOutcome,
+  }) async {
     await database.execute('''
       CREATE TABLE $_checklistAnswersTableName (
         account_scope_id TEXT NOT NULL,
         work_order_id TEXT NOT NULL,
         item_id TEXT NOT NULL,
         is_complete INTEGER NOT NULL CHECK (is_complete IN (0, 1)),
+        ${includeSyncOutcome ? "sync_state TEXT NOT NULL DEFAULT 'pendingSync',\n        reason_code TEXT,\n        server_is_complete INTEGER CHECK (server_is_complete IS NULL OR server_is_complete IN (0, 1))," : ''}
         operation_id TEXT NOT NULL,
         updated_at INTEGER NOT NULL,
         PRIMARY KEY (account_scope_id, work_order_id, item_id)
@@ -541,7 +803,7 @@ class SqliteWorkOrdersRepository
 
   static WorkOrderDraft _draftFromRow(Map<String, Object?> row) {
     final syncStateName = row['sync_state']! as String;
-    final syncState = DraftSyncState.values.firstWhere(
+    final syncState = WorkOrderSyncState.values.firstWhere(
       (value) => value.name == syncStateName,
       orElse: () => throw FormatException(
         'Unsupported work-order draft state: $syncStateName',
@@ -582,6 +844,10 @@ class SqliteWorkOrdersRepository
       ),
     };
     final reasonCode = row['reason_code'] as String?;
+    final nextAttemptAtMillis = row['next_attempt_at'] as int?;
+    final nextAttemptAt = nextAttemptAtMillis == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(nextAttemptAtMillis, isUtc: true);
     final createdAt = DateTime.fromMillisecondsSinceEpoch(
       row['created_at']! as int,
       isUtc: true,
@@ -601,6 +867,7 @@ class SqliteWorkOrdersRepository
           createdAt: createdAt,
           status: status,
           reasonCode: reasonCode,
+          nextAttemptAt: nextAttemptAt,
           note: note,
         );
       case 'set_checklist_item':
@@ -617,6 +884,7 @@ class SqliteWorkOrdersRepository
           createdAt: createdAt,
           status: status,
           reasonCode: reasonCode,
+          nextAttemptAt: nextAttemptAt,
           checklistItemId: itemId,
           isComplete: isComplete,
         );

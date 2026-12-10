@@ -10,7 +10,11 @@ enum WorkOrderSyncOutcome {
 }
 
 class WorkOrderSyncResponse {
-  const WorkOrderSyncResponse._({required this.outcome, this.reasonCode});
+  const WorkOrderSyncResponse._({
+    required this.outcome,
+    this.reasonCode,
+    this.serverChecklistValue,
+  });
 
   const WorkOrderSyncResponse.accepted()
     : this._(outcome: WorkOrderSyncOutcome.accepted);
@@ -27,14 +31,18 @@ class WorkOrderSyncResponse {
         reasonCode: reasonCode,
       );
 
-  const WorkOrderSyncResponse.needsAttention({required String reasonCode})
-    : this._(
-        outcome: WorkOrderSyncOutcome.needsAttention,
-        reasonCode: reasonCode,
-      );
+  const WorkOrderSyncResponse.needsAttention({
+    required String reasonCode,
+    bool? serverChecklistValue,
+  }) : this._(
+         outcome: WorkOrderSyncOutcome.needsAttention,
+         reasonCode: reasonCode,
+         serverChecklistValue: serverChecklistValue,
+       );
 
   final WorkOrderSyncOutcome outcome;
   final String? reasonCode;
+  final bool? serverChecklistValue;
 }
 
 /// The transport is responsible for mapping protocol-specific responses into
@@ -51,14 +59,23 @@ abstract interface class WorkOrderSyncTransport {
 /// needs-attention operations. Outcome recording must update the operation and
 /// its local draft/answer atomically where applicable.
 abstract interface class WorkOrderSyncStore {
+  Future<bool> acquireSyncLease({
+    required String ownerId,
+    required DateTime now,
+    required DateTime expiresAt,
+  });
+
+  Future<void> releaseSyncLease(String ownerId);
+
   Future<List<PendingWorkOrderOperation>> getPendingOperations();
 
-  Future<void> recordAttemptStarted(String operationId);
+  Future<void> recordAttemptStarted(String operationId, {DateTime? now});
 
   Future<void> recordOutcome(
     String operationId,
-    WorkOrderSyncResponse response,
-  );
+    WorkOrderSyncResponse response, {
+    DateTime? retryAt,
+  });
 }
 
 class WorkOrderSyncRunReport {
@@ -67,12 +84,16 @@ class WorkOrderSyncRunReport {
     required this.acceptedCount,
     this.stoppedOperationId,
     this.stoppingOutcome,
+    this.nextAttemptAt,
     this.skippedBecauseAlreadyRunning = false,
+    this.skippedBecauseAnotherWorker = false,
   });
 
   final int attemptedCount;
   final int acceptedCount;
   final String? stoppedOperationId;
   final WorkOrderSyncOutcome? stoppingOutcome;
+  final DateTime? nextAttemptAt;
   final bool skippedBecauseAlreadyRunning;
+  final bool skippedBecauseAnotherWorker;
 }

@@ -373,10 +373,14 @@ Not every section needs equal length. Avoid repeating material; cross-link to th
 - [x] Complete all seven timed rounds and add integrated mock loops with weak-area remediation.
 - [x] Start the FieldOps capstone with a product brief, architecture/milestones, Android/iOS scaffold, and tested first UI slice.
 - [x] Add the FieldOps repository boundary, demo implementation, and loading/empty/error/retry states with widget tests.
-- [x] Add the FieldOps SQLite cache, account-scoped repository, and v1-to-v5 schema migration with persistence tests.
+- [x] Add the FieldOps SQLite cache, account-scoped repository, and v1-to-v6 schema migration with persistence tests.
 - [x] Implement local checklist definitions/answers, accessible checklist UI, account-scoped persistence, and coalesced pending operations.
 - [x] Implement atomically persisted note drafts, coalesced outbox operations, and stable operation IDs.
 - [x] Add a tested sync-coordinator boundary for ordered delivery, typed outcomes, and stable idempotency-key forwarding.
-- [x] Persist sync attempts/outcomes in the account-scoped SQLite store and expose note sync state.
+- [x] Persist sync attempts/outcomes in the account-scoped SQLite store and expose note and checklist sync states.
 - [x] Add an optional manual sync action and an HTTPS transport adapter with local-server contract tests.
-- [ ] Configure a real backend/auth context; implement retry/backoff, checklist outcome UX, reconciliation/conflict handling, remaining capstone milestones, and final SDK/reference review.
+- [x] Persist bounded exponential retry deadlines and schedule foreground retries without claiming OS background guarantees.
+- [x] Add an account-scoped expiring SQLite worker lease, interrupted-send recovery, and tests against overlapping coordinators.
+- [x] Add explicit checklist conflict choices, authoritative server-value reconciliation, and protection against stale in-flight outcomes.
+- [x] Exercise idempotency replay and sync conflict payloads against a local HTTP test service.
+- [ ] Configure and verify a real backend/auth context; complete Milestones 5–8, production/device validation, and final SDK/reference review.

@@ -36,8 +36,8 @@ class HttpWorkOrderSyncTransport implements WorkOrderSyncTransport {
   }
 
   /// Expected POST response JSON:
-  /// `{operationId, outcome, reasonCode?}` where outcome is `accepted`,
-  /// `retryable`, `unknown`, or `needs_attention`. A 2xx response with a
+  /// `{operationId, outcome, reasonCode?, serverIsComplete?}` where outcome is
+  /// `accepted`, `retryable`, `unknown`, or `needs_attention`. A 2xx response with a
   /// matching operation ID is required before returning accepted. The server
   /// must deduplicate/reconcile repeated Idempotency-Key values.
   final Uri operationsEndpoint;
@@ -177,6 +177,13 @@ class HttpWorkOrderSyncTransport implements WorkOrderSyncTransport {
       );
     }
 
+    final rawServerValue = decoded['serverIsComplete'];
+    if (rawServerValue != null && rawServerValue is! bool) {
+      return const WorkOrderSyncResponse.unknown(
+        reasonCode: 'invalid_server_response',
+      );
+    }
+
     final reasonCode = _reasonCode(decoded['reasonCode']);
     return switch (decoded['outcome']) {
       'accepted' when statusCode >= 200 && statusCode < 300 =>
@@ -192,6 +199,7 @@ class HttpWorkOrderSyncTransport implements WorkOrderSyncTransport {
       ),
       'needs_attention' => WorkOrderSyncResponse.needsAttention(
         reasonCode: reasonCode ?? 'server_rejected_operation',
+        serverChecklistValue: rawServerValue as bool?,
       ),
       _ => const WorkOrderSyncResponse.unknown(
         reasonCode: 'invalid_server_response',

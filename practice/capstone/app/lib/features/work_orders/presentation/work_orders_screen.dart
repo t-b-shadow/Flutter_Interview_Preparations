@@ -22,13 +22,22 @@ class WorkOrdersScreen extends StatefulWidget {
   State<WorkOrdersScreen> createState() => _WorkOrdersScreenState();
 }
 
-class _WorkOrdersScreenState extends State<WorkOrdersScreen> {
+class _WorkOrdersScreenState extends State<WorkOrdersScreen>
+    with WidgetsBindingObserver {
   late Future<List<WorkOrder>> _workOrders;
   bool _isSyncing = false;
+  bool _isForeground = true;
+  Timer? _retryTimer;
+  DateTime? _scheduledRetryAt;
+  WorkOrderSyncRunReport? _lastSyncReport;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final lifecycleState = WidgetsBinding.instance.lifecycleState;
+    _isForeground =
+        lifecycleState == null || lifecycleState == AppLifecycleState.resumed;
     _loadWorkOrders();
   }
 
@@ -38,33 +47,81 @@ class _WorkOrdersScreenState extends State<WorkOrdersScreen> {
     if (widget.repository != oldWidget.repository) {
       _loadWorkOrders();
     }
+    if (widget.syncCoordinator != oldWidget.syncCoordinator) {
+      _retryTimer?.cancel();
+      _retryTimer = null;
+      _scheduledRetryAt = null;
+    }
   }
 
   void _loadWorkOrders() {
     _workOrders = widget.repository.getAssignedWorkOrders();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _isForeground = state == AppLifecycleState.resumed;
+    if (!_isForeground) {
+      _retryTimer?.cancel();
+      _retryTimer = null;
+    } else if (_scheduledRetryAt != null) {
+      _scheduleRetry(_scheduledRetryAt!);
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _retryTimer?.cancel();
+    super.dispose();
+  }
+
   void _retry() {
     setState(_loadWorkOrders);
   }
 
-  Future<void> _syncPendingOperations() async {
+  Future<void> _syncPendingOperations({bool showFeedback = true}) async {
     final coordinator = widget.syncCoordinator;
     if (coordinator == null || _isSyncing) return;
 
     setState(() => _isSyncing = true);
     late final String message;
     try {
-      message = _syncMessage(await coordinator.syncPendingOperations());
+      _lastSyncReport = await coordinator.syncPendingOperations();
+      message = _syncMessage(_lastSyncReport!);
     } catch (_) {
+      _lastSyncReport = null;
       message = 'Could not sync changes. They remain saved on this device.';
     }
 
     if (!mounted) return;
     setState(() => _isSyncing = false);
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    final report = _lastSyncReport;
+    if (report?.nextAttemptAt case final retryAt?) {
+      _scheduleRetry(retryAt);
+    } else {
+      _scheduledRetryAt = null;
+      _retryTimer?.cancel();
+      _retryTimer = null;
+    }
+    if (showFeedback) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  void _scheduleRetry(DateTime retryAt) {
+    _scheduledRetryAt = retryAt;
+    _retryTimer?.cancel();
+    if (!_isForeground || !mounted) return;
+    final delay = retryAt.difference(DateTime.now().toUtc());
+    _retryTimer = Timer(delay.isNegative ? Duration.zero : delay, () {
+      _retryTimer = null;
+      if (mounted && _isForeground) {
+        unawaited(_syncPendingOperations(showFeedback: false));
+      }
+    });
   }
 
   @override
@@ -261,7 +318,7 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
   bool _loadFailed = false;
   bool _saveFailed = false;
   bool _isDirty = false;
-  Map<String, bool> _checklistAnswers = {};
+  Map<String, ChecklistAnswer> _checklistAnswers = {};
   final Set<String> _savingChecklistItems = {};
   final Set<String> _failedChecklistItems = {};
   bool _isLoadingChecklist = true;
@@ -396,14 +453,14 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
     });
 
     try {
-      await widget.repository.setChecklistItemCompletion(
+      final answer = await widget.repository.setChecklistItemCompletion(
         workOrderId: widget.workOrder.id,
         itemId: itemId,
         isComplete: isComplete,
       );
       if (!mounted || generation != _checklistGeneration) return;
       setState(() {
-        _checklistAnswers[itemId] = isComplete;
+        _checklistAnswers[itemId] = answer;
         _failedChecklistItems.remove(itemId);
       });
     } catch (_) {
@@ -427,41 +484,151 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
     if (draft == null) return 'This note has not been saved yet.';
 
     return switch (draft.syncState) {
-      DraftSyncState.pendingSync => 'Saved on this device · waiting to sync',
-      DraftSyncState.outcomeUnknown =>
+      WorkOrderSyncState.pendingSync =>
+        'Saved on this device · waiting to sync',
+      WorkOrderSyncState.outcomeUnknown =>
         'Status unknown · will check safely on the next sync',
-      DraftSyncState.accepted => 'Accepted by server',
-      DraftSyncState.needsAttention => 'Saved on this device · needs attention',
+      WorkOrderSyncState.accepted => 'Accepted by server',
+      WorkOrderSyncState.needsAttention =>
+        'Saved on this device · needs attention',
     };
   }
+
+  Future<void> _useServerChecklistValue(String itemId) async {
+    final generation = _checklistGeneration;
+    setState(() {
+      _savingChecklistItems.add(itemId);
+      _failedChecklistItems.remove(itemId);
+    });
+    try {
+      final answer = await widget.repository.useServerChecklistValue(
+        workOrderId: widget.workOrder.id,
+        itemId: itemId,
+      );
+      if (!mounted || generation != _checklistGeneration) return;
+      setState(() => _checklistAnswers[itemId] = answer);
+    } catch (_) {
+      if (!mounted || generation != _checklistGeneration) return;
+      setState(() => _failedChecklistItems.add(itemId));
+    } finally {
+      if (mounted && generation == _checklistGeneration) {
+        setState(() => _savingChecklistItems.remove(itemId));
+      }
+    }
+  }
+
+  Future<void> _confirmChecklistRetry(
+    ChecklistItem item,
+    ChecklistAnswer answer,
+  ) async {
+    final serverValue = answer.serverIsComplete;
+    final shouldRetry = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Review checklist conflict'),
+        content: Text(
+          serverValue == null
+              ? 'The server could not confirm this answer. Review the work order, then retry using the same local answer as a new operation.'
+              : 'The server currently records this item as '
+                    '${serverValue ? 'complete' : 'incomplete'}. Keep your local answer and submit it as a new operation?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Not now'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(
+              serverValue == null ? 'Retry after review' : 'Keep my answer',
+            ),
+          ),
+        ],
+      ),
+    );
+    if (shouldRetry == true && mounted) {
+      await _setChecklistItem(item.id, answer.isComplete);
+    }
+  }
+
+  String _checklistSyncStatusLabel(WorkOrderSyncState syncState) =>
+      switch (syncState) {
+        WorkOrderSyncState.pendingSync =>
+          'Saved on this device · waiting to sync',
+        WorkOrderSyncState.outcomeUnknown =>
+          'Status unknown · will check safely on the next sync',
+        WorkOrderSyncState.accepted => 'Accepted by server',
+        WorkOrderSyncState.needsAttention =>
+          'Saved on this device · needs attention',
+      };
 
   Widget _buildChecklistItem(ChecklistItem item) {
     final isSaving = _savingChecklistItems.contains(item.id);
     final hasFailed = _failedChecklistItems.contains(item.id);
-    final isComplete = _checklistAnswers[item.id] ?? false;
+    final answer = _checklistAnswers[item.id];
+    final isComplete = answer?.isComplete ?? false;
 
-    return CheckboxListTile(
-      key: ValueKey('checklist-item-${item.id}'),
-      contentPadding: EdgeInsets.zero,
-      value: isComplete,
-      title: Text(item.label),
-      subtitle: Text(
-        isSaving
-            ? 'Saving on this device…'
-            : hasFailed
-            ? 'Could not save. Try changing this item again.'
-            : _checklistAnswers.containsKey(item.id)
-            ? 'Saved on this device · waiting to sync'
-            : 'Not complete',
-      ),
-      controlAffinity: ListTileControlAffinity.leading,
-      onChanged: isSaving
-          ? null
-          : (value) {
-              if (value != null) {
-                unawaited(_setChecklistItem(item.id, value));
-              }
-            },
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        CheckboxListTile(
+          key: ValueKey('checklist-item-${item.id}'),
+          contentPadding: EdgeInsets.zero,
+          value: isComplete,
+          title: Text(item.label),
+          subtitle: Text(
+            isSaving
+                ? 'Saving on this device…'
+                : hasFailed
+                ? 'Could not save. Try changing this item again.'
+                : answer == null
+                ? 'Not complete'
+                : _checklistSyncStatusLabel(answer.syncState),
+          ),
+          controlAffinity: ListTileControlAffinity.leading,
+          onChanged: isSaving
+              ? null
+              : (value) {
+                  if (value != null) {
+                    unawaited(_setChecklistItem(item.id, value));
+                  }
+                },
+        ),
+        if (!isSaving &&
+            answer?.syncState == WorkOrderSyncState.needsAttention) ...[
+          Padding(
+            padding: const EdgeInsets.only(left: 56, bottom: 4),
+            child: Text(
+              answer!.serverIsComplete == null
+                  ? 'Review the work order before retrying.'
+                  : 'Server value: ${answer.serverIsComplete! ? 'complete' : 'incomplete'}',
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(left: 48, bottom: 8),
+            child: Wrap(
+              spacing: 8,
+              children: [
+                if (answer.serverIsComplete != null)
+                  TextButton(
+                    onPressed: () =>
+                        unawaited(_useServerChecklistValue(item.id)),
+                    child: const Text('Use server value'),
+                  ),
+                TextButton(
+                  onPressed: () =>
+                      unawaited(_confirmChecklistRetry(item, answer)),
+                  child: Text(
+                    answer.serverIsComplete == null
+                        ? 'Review and retry'
+                        : 'Keep my answer',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
     );
   }
 
@@ -523,7 +690,7 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
           decoration: const InputDecoration(
             border: OutlineInputBorder(),
             hintText: 'Add notes for this work order',
-            helperText: 'Notes are stored on this device until sync is added.',
+            helperText: 'Notes are saved locally and sync when configured.',
           ),
         ),
         const SizedBox(height: 12),
@@ -573,7 +740,7 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
           const Text('No checklist items are available.')
         else ...[
           Text(
-            '${widget.workOrder.checklist.where((item) => _checklistAnswers[item.id] ?? false).length} of ${widget.workOrder.checklist.length} complete',
+            '${widget.workOrder.checklist.where((item) => _checklistAnswers[item.id]?.isComplete ?? false).length} of ${widget.workOrder.checklist.length} complete',
             key: const ValueKey('checklist-progress'),
           ),
           const SizedBox(height: 4),
@@ -616,19 +783,32 @@ String _statusLabel(WorkOrderStatus status) => switch (status) {
 
 String _syncMessage(WorkOrderSyncRunReport report) {
   if (report.skippedBecauseAlreadyRunning) return 'Sync is already running.';
+  if (report.skippedBecauseAnotherWorker) {
+    return 'Another worker is syncing changes. They remain saved on this device.';
+  }
+  if (report.nextAttemptAt != null && report.attemptedCount == 0) {
+    final retryTime = report.nextAttemptAt!.toLocal();
+    final hour = retryTime.hour.toString().padLeft(2, '0');
+    final minute = retryTime.minute.toString().padLeft(2, '0');
+    return 'Retry is scheduled after $hour:$minute. Changes remain saved.';
+  }
 
   final acceptedPrefix = report.acceptedCount == 0
       ? ''
       : 'Synced ${report.acceptedCount} '
             'operation${report.acceptedCount == 1 ? '' : 's'}. ';
+  final retrySuffix = report.nextAttemptAt == null
+      ? ''
+      : ' Retry after ${report.nextAttemptAt!.toLocal().hour.toString().padLeft(2, '0')}:'
+            '${report.nextAttemptAt!.toLocal().minute.toString().padLeft(2, '0')}.';
   return switch (report.stoppingOutcome) {
     null when report.attemptedCount == 0 => 'No pending changes to sync.',
     null => acceptedPrefix.trim(),
     WorkOrderSyncOutcome.accepted => acceptedPrefix.trim(),
     WorkOrderSyncOutcome.retryableFailure =>
-      '${acceptedPrefix}Sync paused. Changes remain saved on this device.',
+      '${acceptedPrefix}Sync paused. Changes remain saved on this device.$retrySuffix',
     WorkOrderSyncOutcome.outcomeUnknown =>
-      '${acceptedPrefix}Sync status is unknown; it will be checked safely again.',
+      '${acceptedPrefix}Sync status is unknown; it will be checked safely again.$retrySuffix',
     WorkOrderSyncOutcome.needsAttention =>
       '${acceptedPrefix}Sync needs attention. Local changes are preserved.',
   };

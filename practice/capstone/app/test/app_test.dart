@@ -113,11 +113,93 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      repository.checklistAnswers['WO-1042']?['visual-inspection'],
+      repository.checklistAnswers['WO-1042']?['visual-inspection']?.isComplete,
       isTrue,
     );
     expect(find.text('1 of 2 complete'), findsOneWidget);
     expect(find.text('Saved on this device · waiting to sync'), findsOneWidget);
+  });
+
+  testWidgets('shows a durable needs-attention checklist outcome', (
+    tester,
+  ) async {
+    final repository = _FakeWorkOrdersRepository([
+      () async => sampleWorkOrders,
+    ]);
+    repository.checklistAnswers['WO-1042'] = {
+      'visual-inspection': const ChecklistAnswer(
+        isComplete: true,
+        syncState: WorkOrderSyncState.needsAttention,
+        reasonCode: 'assignment_changed',
+        serverIsComplete: false,
+      ),
+    };
+
+    await tester.pumpWidget(_screen(repository));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Inspect rooftop HVAC'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('checklist-item-visual-inspection')),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+
+    expect(find.text('Saved on this device · needs attention'), findsOneWidget);
+    expect(find.text('Server value: incomplete'), findsOneWidget);
+    expect(find.text('Use server value'), findsOneWidget);
+
+    await tester.tap(find.text('Use server value'));
+    await tester.pumpAndSettle();
+
+    expect(
+      repository.checklistAnswers['WO-1042']?['visual-inspection'],
+      const ChecklistAnswer(
+        isComplete: false,
+        syncState: WorkOrderSyncState.accepted,
+        serverIsComplete: false,
+      ),
+    );
+    expect(find.text('Accepted by server'), findsOneWidget);
+  });
+
+  testWidgets('requires review before retrying a checklist conflict', (
+    tester,
+  ) async {
+    final repository = _FakeWorkOrdersRepository([
+      () async => sampleWorkOrders,
+    ]);
+    repository.checklistAnswers['WO-1042'] = {
+      'visual-inspection': const ChecklistAnswer(
+        isComplete: true,
+        syncState: WorkOrderSyncState.needsAttention,
+        reasonCode: 'assignment_changed',
+      ),
+    };
+
+    await tester.pumpWidget(_screen(repository));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Inspect rooftop HVAC'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Review and retry'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.tap(find.text('Review and retry'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Review checklist conflict'), findsOneWidget);
+    await tester.tap(find.text('Retry after review'));
+    await tester.pumpAndSettle();
+
+    expect(
+      repository.checklistAnswers['WO-1042']?['visual-inspection'],
+      const ChecklistAnswer(
+        isComplete: true,
+        syncState: WorkOrderSyncState.pendingSync,
+      ),
+    );
   });
 
   testWidgets('shows loading while the repository is waiting', (tester) async {
@@ -207,7 +289,10 @@ void main() {
       'Account A private draft',
     );
     expect(await reopenedAccountA.getChecklistAnswers('WO-1042'), {
-      'visual-inspection': true,
+      'visual-inspection': const ChecklistAnswer(
+        isComplete: true,
+        syncState: WorkOrderSyncState.pendingSync,
+      ),
     });
     expect(await reopenedAccountA.getPendingOperations(), hasLength(2));
   });
@@ -285,19 +370,278 @@ void main() {
     expect(pending.single.checklistItemId, 'visual-inspection');
     expect(pending.single.isComplete, isTrue);
     expect(await repository.getChecklistAnswers('WO-1042'), {
-      'visual-inspection': true,
+      'visual-inspection': const ChecklistAnswer(
+        isComplete: true,
+        syncState: WorkOrderSyncState.pendingSync,
+      ),
     });
     await repository.close();
 
     final reopened = await _openRepository(path, accountScopeId: 'account-a');
     addTearDown(reopened.close);
     expect(await reopened.getChecklistAnswers('WO-1042'), {
-      'visual-inspection': true,
+      'visual-inspection': const ChecklistAnswer(
+        isComplete: true,
+        syncState: WorkOrderSyncState.pendingSync,
+      ),
     });
     final restoredPending = await reopened.getPendingOperations();
     expect(restoredPending, hasLength(1));
     expect(restoredPending.single.operationId, firstOperation.operationId);
     expect(restoredPending.single.isComplete, isTrue);
+  });
+
+  test('persists checklist sync outcomes with the matching answer', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'field_ops_checklist_outcome_',
+    );
+    final path = '${directory.path}${Platform.pathSeparator}cache.db';
+    addTearDown(() => directory.delete(recursive: true));
+
+    var nextId = 0;
+    final repository = await _openRepository(
+      path,
+      accountScopeId: 'account-a',
+      operationIdFactory: () => 'checklist-outcome-${++nextId}',
+    );
+    await repository.setChecklistItemCompletion(
+      workOrderId: 'WO-1042',
+      itemId: 'visual-inspection',
+      isComplete: true,
+    );
+    var operation = (await repository.getPendingOperations()).single;
+    await repository.recordOutcome(
+      operation.operationId,
+      const WorkOrderSyncResponse.retryable(
+        reasonCode: 'temporarily_unavailable',
+      ),
+    );
+    expect(
+      (await repository.getChecklistAnswers('WO-1042'))['visual-inspection'],
+      const ChecklistAnswer(
+        isComplete: true,
+        syncState: WorkOrderSyncState.pendingSync,
+        reasonCode: 'temporarily_unavailable',
+      ),
+    );
+
+    await repository.recordOutcome(
+      operation.operationId,
+      const WorkOrderSyncResponse.unknown(reasonCode: 'response_timeout'),
+    );
+    expect(
+      (await repository.getChecklistAnswers('WO-1042'))['visual-inspection'],
+      const ChecklistAnswer(
+        isComplete: true,
+        syncState: WorkOrderSyncState.outcomeUnknown,
+        reasonCode: 'response_timeout',
+      ),
+    );
+
+    await repository.recordOutcome(
+      operation.operationId,
+      const WorkOrderSyncResponse.accepted(),
+    );
+    expect(
+      (await repository.getChecklistAnswers('WO-1042'))['visual-inspection'],
+      const ChecklistAnswer(
+        isComplete: true,
+        syncState: WorkOrderSyncState.accepted,
+      ),
+    );
+
+    await repository.setChecklistItemCompletion(
+      workOrderId: 'WO-1042',
+      itemId: 'visual-inspection',
+      isComplete: false,
+    );
+    operation = (await repository.getPendingOperations()).single;
+    await repository.recordOutcome(
+      operation.operationId,
+      const WorkOrderSyncResponse.needsAttention(
+        reasonCode: 'assignment_changed',
+      ),
+    );
+    await repository.close();
+
+    final reopened = await _openRepository(path, accountScopeId: 'account-a');
+    addTearDown(reopened.close);
+    expect(
+      (await reopened.getChecklistAnswers('WO-1042'))['visual-inspection'],
+      const ChecklistAnswer(
+        isComplete: false,
+        syncState: WorkOrderSyncState.needsAttention,
+        reasonCode: 'assignment_changed',
+      ),
+    );
+  });
+
+  test('migrates v5 checklist answers with pending state by default', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'field_ops_v5_migration_',
+    );
+    final path = '${directory.path}${Platform.pathSeparator}cache.db';
+    addTearDown(() => directory.delete(recursive: true));
+
+    final versionFiveDatabase = await databaseFactoryFfi.openDatabase(
+      path,
+      options: OpenDatabaseOptions(
+        version: 5,
+        onCreate: (database, version) async {
+          await database.execute('''
+            CREATE TABLE checklist_answers (
+              account_scope_id TEXT NOT NULL,
+              work_order_id TEXT NOT NULL,
+              item_id TEXT NOT NULL,
+              is_complete INTEGER NOT NULL CHECK (is_complete IN (0, 1)),
+              operation_id TEXT NOT NULL,
+              updated_at INTEGER NOT NULL,
+              PRIMARY KEY (account_scope_id, work_order_id, item_id)
+            )
+          ''');
+          await database.execute('''
+            CREATE TABLE outbox (
+              operation_id TEXT PRIMARY KEY,
+              account_scope_id TEXT NOT NULL,
+              work_order_id TEXT NOT NULL,
+              operation_type TEXT NOT NULL,
+              entity_id TEXT,
+              reason_code TEXT,
+              payload_json TEXT NOT NULL,
+              status TEXT NOT NULL,
+              attempt_count INTEGER NOT NULL DEFAULT 0,
+              created_at INTEGER NOT NULL
+            )
+          ''');
+          await database.insert('checklist_answers', {
+            'account_scope_id': 'account-a',
+            'work_order_id': 'WO-1042',
+            'item_id': 'visual-inspection',
+            'is_complete': 1,
+            'operation_id': 'legacy-checklist-operation',
+            'updated_at': 100,
+          });
+        },
+      ),
+    );
+    await versionFiveDatabase.close();
+
+    final repository = await _openRepository(path, accountScopeId: 'account-a');
+    addTearDown(repository.close);
+    expect(await repository.getChecklistAnswers('WO-1042'), {
+      'visual-inspection': const ChecklistAnswer(
+        isComplete: true,
+        syncState: WorkOrderSyncState.pendingSync,
+      ),
+    });
+  });
+
+  test('reconciles a checklist conflict with the server value', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'field_ops_checklist_reconcile_',
+    );
+    final path = '${directory.path}${Platform.pathSeparator}cache.db';
+    addTearDown(() => directory.delete(recursive: true));
+
+    final repository = await _openRepository(
+      path,
+      accountScopeId: 'account-a',
+      operationIdFactory: () => 'conflict-operation',
+    );
+    addTearDown(repository.close);
+    await repository.setChecklistItemCompletion(
+      workOrderId: 'WO-1042',
+      itemId: 'visual-inspection',
+      isComplete: true,
+    );
+    final operation = (await repository.getPendingOperations()).single;
+    await repository.recordOutcome(
+      operation.operationId,
+      const WorkOrderSyncResponse.needsAttention(
+        reasonCode: 'assignment_changed',
+        serverChecklistValue: false,
+      ),
+    );
+
+    expect(
+      (await repository.getChecklistAnswers('WO-1042'))['visual-inspection'],
+      const ChecklistAnswer(
+        isComplete: true,
+        syncState: WorkOrderSyncState.needsAttention,
+        reasonCode: 'assignment_changed',
+        serverIsComplete: false,
+      ),
+    );
+    final resolved = await repository.useServerChecklistValue(
+      workOrderId: 'WO-1042',
+      itemId: 'visual-inspection',
+    );
+    expect(
+      resolved,
+      const ChecklistAnswer(
+        isComplete: false,
+        syncState: WorkOrderSyncState.accepted,
+        serverIsComplete: false,
+      ),
+    );
+    expect(await repository.getPendingOperations(), isEmpty);
+  });
+
+  test('persists and expires account-scoped sync leases', () async {
+    final directory = await Directory.systemTemp.createTemp('field_ops_lease_');
+    final path = '${directory.path}${Platform.pathSeparator}cache.db';
+    addTearDown(() => directory.delete(recursive: true));
+    final now = DateTime.now().toUtc();
+    final expiresAt = now.add(const Duration(minutes: 2));
+
+    final first = await _openRepository(path, accountScopeId: 'account-a');
+    expect(
+      await first.acquireSyncLease(
+        ownerId: 'worker-a',
+        now: now,
+        expiresAt: expiresAt,
+      ),
+      isTrue,
+    );
+    expect(
+      await first.acquireSyncLease(
+        ownerId: 'worker-b',
+        now: now,
+        expiresAt: expiresAt,
+      ),
+      isFalse,
+    );
+    await first.close();
+
+    final reopened = await _openRepository(path, accountScopeId: 'account-a');
+    addTearDown(reopened.close);
+    expect(
+      await reopened.acquireSyncLease(
+        ownerId: 'worker-b',
+        now: now,
+        expiresAt: expiresAt,
+      ),
+      isFalse,
+    );
+    final expiredAt = expiresAt;
+    expect(
+      await reopened.acquireSyncLease(
+        ownerId: 'worker-b',
+        now: expiredAt,
+        expiresAt: expiredAt.add(const Duration(minutes: 2)),
+      ),
+      isTrue,
+    );
+    await reopened.releaseSyncLease('worker-a');
+    expect(
+      await reopened.acquireSyncLease(
+        ownerId: 'worker-c',
+        now: expiredAt,
+        expiresAt: expiredAt.add(const Duration(minutes: 2)),
+      ),
+      isFalse,
+    );
+    await reopened.releaseSyncLease('worker-b');
   });
 
   test(
@@ -368,7 +712,7 @@ void main() {
       expect(await repository.getPendingOperations(), isEmpty);
       expect(
         (await repository.getDraft('WO-OLD'))?.syncState,
-        DraftSyncState.accepted,
+        WorkOrderSyncState.accepted,
       );
     },
   );
@@ -405,17 +749,31 @@ class _WidgetSyncStore implements WorkOrderSyncStore {
   final List<WorkOrderSyncOutcome> recordedOutcomes = [];
 
   @override
+  Future<bool> acquireSyncLease({
+    required String ownerId,
+    required DateTime now,
+    required DateTime expiresAt,
+  }) async => true;
+
+  @override
+  Future<void> releaseSyncLease(String ownerId) async {}
+
+  @override
   Future<List<PendingWorkOrderOperation>> getPendingOperations() async =>
       List.unmodifiable(operations);
 
   @override
-  Future<void> recordAttemptStarted(String operationId) async {}
+  Future<void> recordAttemptStarted(
+    String operationId, {
+    DateTime? now,
+  }) async {}
 
   @override
   Future<void> recordOutcome(
     String operationId,
-    WorkOrderSyncResponse response,
-  ) async {
+    WorkOrderSyncResponse response, {
+    DateTime? retryAt,
+  }) async {
     recordedOutcomes.add(response.outcome);
     operations.removeWhere((operation) => operation.operationId == operationId);
   }
@@ -434,7 +792,7 @@ class _FakeWorkOrdersRepository implements WorkOrdersRepository {
 
   final List<Future<List<WorkOrder>> Function()> _responses;
   final Map<String, WorkOrderDraft> drafts = {};
-  final Map<String, Map<String, bool>> checklistAnswers = {};
+  final Map<String, Map<String, ChecklistAnswer>> checklistAnswers = {};
   int requestCount = 0;
   int _nextOperationId = 0;
 
@@ -460,7 +818,7 @@ class _FakeWorkOrdersRepository implements WorkOrdersRepository {
       note: note,
       operationId:
           existing?.operationId ?? 'test-operation-${++_nextOperationId}',
-      syncState: DraftSyncState.pendingSync,
+      syncState: WorkOrderSyncState.pendingSync,
       updatedAt: DateTime.now().toUtc(),
     );
     drafts[workOrderId] = draft;
@@ -468,15 +826,41 @@ class _FakeWorkOrdersRepository implements WorkOrdersRepository {
   }
 
   @override
-  Future<Map<String, bool>> getChecklistAnswers(String workOrderId) async =>
-      Map.unmodifiable(checklistAnswers[workOrderId] ?? const {});
+  Future<Map<String, ChecklistAnswer>> getChecklistAnswers(
+    String workOrderId,
+  ) async => Map.unmodifiable(checklistAnswers[workOrderId] ?? const {});
 
   @override
-  Future<void> setChecklistItemCompletion({
+  Future<ChecklistAnswer> setChecklistItemCompletion({
     required String workOrderId,
     required String itemId,
     required bool isComplete,
   }) async {
-    checklistAnswers.putIfAbsent(workOrderId, () => {})[itemId] = isComplete;
+    final answer = ChecklistAnswer(
+      isComplete: isComplete,
+      syncState: WorkOrderSyncState.pendingSync,
+    );
+    checklistAnswers.putIfAbsent(workOrderId, () => {})[itemId] = answer;
+    return answer;
+  }
+
+  @override
+  Future<ChecklistAnswer> useServerChecklistValue({
+    required String workOrderId,
+    required String itemId,
+  }) async {
+    final answers = checklistAnswers[workOrderId];
+    final current = answers?[itemId];
+    final serverValue = current?.serverIsComplete;
+    if (current == null || serverValue == null) {
+      throw StateError('No server checklist value is available to use.');
+    }
+    final resolved = ChecklistAnswer(
+      isComplete: serverValue,
+      syncState: WorkOrderSyncState.accepted,
+      serverIsComplete: serverValue,
+    );
+    answers![itemId] = resolved;
+    return resolved;
   }
 }

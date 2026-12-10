@@ -11,11 +11,16 @@ abstract interface class WorkOrdersRepository {
     required String note,
   });
 
-  Future<Map<String, bool>> getChecklistAnswers(String workOrderId);
+  Future<Map<String, ChecklistAnswer>> getChecklistAnswers(String workOrderId);
 
-  Future<void> setChecklistItemCompletion({
+  Future<ChecklistAnswer> setChecklistItemCompletion({
     required String workOrderId,
     required String itemId,
     required bool isComplete,
+  });
+
+  Future<ChecklistAnswer> useServerChecklistValue({
+    required String workOrderId,
+    required String itemId,
   });
 }

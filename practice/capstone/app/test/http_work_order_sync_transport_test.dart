@@ -76,6 +76,92 @@ void main() {
     },
   );
 
+  test(
+    'maps a checklist conflict with an authoritative server value',
+    () async {
+      final server = await _startServer((request) async {
+        return _WireResponse(
+          statusCode: HttpStatus.conflict,
+          body: jsonEncode({
+            'operationId': 'check-conflict',
+            'outcome': 'needs_attention',
+            'reasonCode': 'assignment_changed',
+            'serverIsComplete': false,
+          }),
+        );
+      });
+      addTearDown(server.close);
+      final transport = _transport(server.endpoint);
+      addTearDown(transport.close);
+
+      final response = await transport.submit(
+        _checklistOperation('check-conflict'),
+        idempotencyKey: 'check-conflict',
+      );
+
+      expect(response.outcome, WorkOrderSyncOutcome.needsAttention);
+      expect(response.reasonCode, 'assignment_changed');
+      expect(response.serverChecklistValue, isFalse);
+    },
+  );
+
+  test('maps malformed server checklist values to unknown', () async {
+    final server = await _startServer((request) async {
+      return _WireResponse(
+        statusCode: HttpStatus.conflict,
+        body: jsonEncode({
+          'operationId': 'bad-check-conflict',
+          'outcome': 'needs_attention',
+          'serverIsComplete': 'false',
+        }),
+      );
+    });
+    addTearDown(server.close);
+    final transport = _transport(server.endpoint);
+    addTearDown(transport.close);
+
+    final response = await transport.submit(
+      _checklistOperation('bad-check-conflict'),
+      idempotencyKey: 'bad-check-conflict',
+    );
+
+    expect(response.outcome, WorkOrderSyncOutcome.outcomeUnknown);
+    expect(response.reasonCode, 'invalid_server_response');
+  });
+
+  test(
+    'retries a duplicate idempotency key as one logical server effect',
+    () async {
+      final responsesByKey = <String, String>{};
+      var logicalEffects = 0;
+      final server = await _startServer((request) async {
+        final key = request.idempotencyKey!;
+        final body = responsesByKey.putIfAbsent(key, () {
+          logicalEffects++;
+          return jsonEncode({'operationId': key, 'outcome': 'accepted'});
+        });
+        return _WireResponse(statusCode: HttpStatus.ok, body: body);
+      });
+      addTearDown(server.close);
+      final transport = _transport(server.endpoint);
+      addTearDown(transport.close);
+
+      final first = await transport.submit(
+        _noteOperation('deduplicated-operation'),
+        idempotencyKey: 'deduplicated-operation',
+      );
+      final replay = await transport.submit(
+        _noteOperation('deduplicated-operation'),
+        idempotencyKey: 'deduplicated-operation',
+      );
+
+      expect(first.outcome, WorkOrderSyncOutcome.accepted);
+      expect(replay.outcome, WorkOrderSyncOutcome.accepted);
+      expect(server.requestCount, 2);
+      expect(logicalEffects, 1);
+    },
+  );
+
   test('does not accept a mismatched operation id', () async {
     final server = await _startServer((request) async {
       return _WireResponse(
