@@ -181,7 +181,22 @@ Still open:
 - Verify endpoint/token binding, service authorization, and upload contracts against a real backend. Local test doubles do not establish server security or availability.
 - Complete device-level Android/iOS testing, secret/dependency scanning and release-signing controls; no release pipeline or production security certification is present.
 
-## 11. First-slice acceptance criteria (Milestone 1)
+## 11. Milestone 8 client-slice evidence and remaining acceptance
+
+Completed in the review package:
+
+- Release/versioning, backward-compatible API rollout, forward-only local migration, staged rollout, rollback limits, guardrails, and incident-response guidance are documented in [03-release-and-senior-review.md](03-release-and-senior-review.md).
+- The release readiness checklist distinguishes local evidence from production/store gates. It explicitly requires protected signing, compatibility/device testing, privacy approval, observability ownership, and rollback authority before a real release.
+- An integrated offline work-order system-design prompt, expected solution outline, trade-offs, proposed-change code-review findings, and readiness rubric are included.
+- Android no longer falls back to a debug key for the release build type. The local SQLite repository fails closed on downgrade; a regression test verifies the newer database and stored data remain intact.
+- The Android unsigned release bundle task has been built locally. It is not signed or distributable.
+
+Still open:
+
+- Production application IDs, flavors, signing, store metadata/submission, hosted CI run, iOS build, staged rollout, dashboards/runbooks, and real-device verification.
+- Real authentication/backend, approved data retention/encryption/key lifecycle, background execution policy, translation resources, and security/privacy approvals.
+
+## 12. First-slice acceptance criteria (Milestone 1)
 
 The current first slice is deliberately narrower than the full product:
 

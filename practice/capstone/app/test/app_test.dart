@@ -645,6 +645,51 @@ void main() {
   });
 
   test(
+    'fails closed on database downgrade without deleting stored data',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'field_ops_downgrade_',
+      );
+      final path = '${directory.path}${Platform.pathSeparator}cache.db';
+      addTearDown(() => directory.delete(recursive: true));
+
+      final newerDatabase = await databaseFactoryFfi.openDatabase(
+        path,
+        options: OpenDatabaseOptions(
+          version: SqliteWorkOrdersRepository.schemaVersion + 1,
+          onCreate: (database, version) async {
+            await database.execute(
+              'CREATE TABLE retained_data (id INTEGER PRIMARY KEY, value TEXT)',
+            );
+            await database.insert('retained_data', {'value': 'keep-me'});
+          },
+        ),
+      );
+      await newerDatabase.close();
+
+      await expectLater(
+        _openRepository(path, accountScopeId: 'account-a'),
+        throwsA(isA<StateError>()),
+      );
+
+      final verificationDatabase = await databaseFactoryFfi.openDatabase(
+        path,
+        options: OpenDatabaseOptions(
+          version: SqliteWorkOrdersRepository.schemaVersion + 1,
+        ),
+      );
+      addTearDown(verificationDatabase.close);
+      expect(
+        await verificationDatabase.getVersion(),
+        SqliteWorkOrdersRepository.schemaVersion + 1,
+      );
+      expect(await verificationDatabase.query('retained_data'), [
+        {'id': 1, 'value': 'keep-me'},
+      ]);
+    },
+  );
+
+  test(
     'migrates schema version 1 to current and retains cached records',
     () async {
       final directory = await Directory.systemTemp.createTemp(

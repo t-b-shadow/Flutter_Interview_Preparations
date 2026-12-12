@@ -150,7 +150,7 @@ Operating-system background execution is best-effort and platform-controlled. De
 - **Implemented locally:** HTTP contract checks, idempotent response replay against a local test double, foreground retry scheduling, and checklist conflict actions using optional server state.
 - **Future:** verification against the real backend, production auth/session wiring, OS background scheduling, and device-level end-to-end sync or upload.
 - **Future:** cursor update only after remote data commit.
-- Migration coverage currently includes v1-to-current (including creation of the v9 attachment table) and v5 checklist migration. Add focused fixtures for each schema boundary as migrations evolve; migration failure must not silently erase user data.
+- Migration coverage currently includes v1-to-current (including creation of the v9 attachment table), v5 checklist migration, and a newer-schema downgrade rejection test that proves existing rows are retained. Add focused fixtures for each schema boundary as migrations evolve; migration failure must not silently erase user data.
 - **Implemented locally:** attachment file copy, account-scoped metadata, cancellation and orphan cleanup, limits, resumable offset recovery, and loopback HTTP contract tests. No real upload backend, credentials, background upload scheduler, or real platform permission/device flow is configured.
 - **Implemented locally:** demo session switching with scoped service disposal, strict custom-scheme/path parsing, active-account link resolution, lifecycle UI masking, and large-text/session widget coverage. This is not a real identity provider; no account-bound transport is configured, and no cached data is purged at sign-out.
 - Application-support storage is not encryption; test on-device lifecycle, backup policy, key management, retention, and remote deletion before production.
@@ -220,7 +220,7 @@ Incrementally add a CI pipeline that:
 6. Exercises upgrade/migration paths before a release that changes local schema.
 7. Uses staged exposure, compatible server contracts, health guardrails, and a mitigation plan that accounts for installed mobile binaries and pending local operations.
 
-The repository now has a GitHub Actions workflow for locked dependency resolution, format/analyze/test-with-coverage, Android debug build, and iOS no-code-sign build. It uses read-only repository permissions and no secrets. The hosted workflow has not yet been run in this workspace; action references should be pinned to reviewed full commit SHAs and updated deliberately before production use. Release signing, flavors, deployment, staged rollout, and rollback automation remain future work.
+The repository now has a GitHub Actions workflow for locked dependency resolution, format/analyze/test-with-coverage, Android debug and unsigned release bundle builds, and an iOS no-code-sign build. It uses read-only repository permissions and no secrets. The hosted workflow has not yet been run in this workspace; action references should be pinned to reviewed full commit SHAs and updated deliberately before production use. Release signing, flavors, deployment, staged rollout, and rollback automation remain future work. The Android Gradle release variant intentionally has no debug-key signing fallback. `kotlin.incremental=false` is set to avoid a reproduced Windows multi-volume cache failure; this trades some incremental build speed for reliable local/CI builds.
 
 ## 10. Milestones and exit criteria
 
@@ -234,7 +234,7 @@ The repository now has a GitHub Actions workflow for locked dependency resolutio
 | 5 — Attachments        | Picker/local file lifecycle, scoped metadata, resumable upload boundary            | Local tests cover cancellation, interruption, cleanup, account scope and contract; real permission/backend/device checks remain open |
 | 6 — Auth/lifecycle     | Demo session boundary, safe links, lifecycle/privacy and accessibility review      | Tests cover scope switch/disposal, link allowlist, inactive masking and large text; real auth and device review remain open          |
 | 7 — Quality/operations | CI workflow, local contract/security tests, privacy-safe diagnostics and review    | Local gates pass; hosted jobs, production telemetry sink, device review and incident drill remain open                               |
-| 8 — Senior review      | ADRs, trade-off review, performance/accessibility/security checks                  | Candidate can defend decisions, limits, and rollout/recovery plan                                                                    |
+| 8 — Senior review      | Release/compatibility/rollback plan, system-design and code-review exercises       | Local unsigned Android release build and review package complete; signed store/device acceptance remains external                    |
 
 ## 11. Decision log template
 

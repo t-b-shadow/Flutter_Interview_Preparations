@@ -3,12 +3,12 @@ name: FieldOps capstone quality gates
 on:
   pull_request:
     paths:
-      - '.github/workflows/fieldops-capstone.yml'
-      - 'practice/capstone/**'
+      - ".github/workflows/fieldops-capstone.yml"
+      - "practice/capstone/**"
   push:
     paths:
-      - '.github/workflows/fieldops-capstone.yml'
-      - 'practice/capstone/**'
+      - ".github/workflows/fieldops-capstone.yml"
+      - "practice/capstone/**"
   workflow_dispatch:
 
 permissions:
@@ -33,12 +33,12 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: "21"
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.47.8'
+          flutter-version: "3.47.8"
           channel: stable
           cache: true
 
@@ -56,6 +56,9 @@ jobs:
 
       - name: Build Android debug artifact
         run: flutter build apk --debug
+
+      - name: Build unsigned Android release bundle
+        run: flutter build appbundle --release
 
       - name: Upload coverage report
         if: always()
@@ -79,7 +82,7 @@ jobs:
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.47.8'
+          flutter-version: "3.47.8"
           channel: stable
           cache: true
 

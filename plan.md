@@ -348,7 +348,7 @@ Not every section needs equal length. Avoid repeating material; cross-link to th
 - [x] Add build/release/rollout lab for flavors, signing, provenance, staged exposure, compatibility, and rollback mitigation.
 - [x] Add observability and incident operations lab for telemetry, alerting, crash/performance signals, and runbooks.
 - [x] Add senior engineering practice lab for decision records, estimation, collaboration, mentoring, incident leadership, and truthful behavioral stories.
-- [ ] Complete the end-to-end capstone implementation and final cross-topic production validation; the standalone topic labs are present.
+- [x] Complete the local capstone client slices and final cross-topic interview/release review package; production and device verification remain external.
 - [x] Expand topic-tagged question banks and timed interview rounds.
 - [x] Start Track G with a tagged interview collection index and Dart language/concurrency question bank.
 - [x] Add a tagged Flutter framework and internals question collection.
@@ -386,4 +386,5 @@ Not every section needs equal length. Avoid repeating material; cross-link to th
 - [x] Implement the Milestone 5 client slice: account-scoped photo storage/metadata, attachment UI, resumable upload coordinator, and local contract tests (SQLite schema v9).
 - [x] Implement the Milestone 6 client slice: demo session/account switching, scoped service disposal, strict deep links, lifecycle privacy masking, and accessibility/text-scale tests.
 - [x] Implement the Milestone 7 client foundations: GitHub Actions quality/build workflow, CI execution of local contract/security tests, and allowlisted privacy-safe sync/upload diagnostics with a no-op default.
-- [ ] Run hosted CI; integrate real authentication/backend contracts; define encrypted storage/key lifecycle, retention and background policy; add translated localization resources; validate plugin, deep-link, permission, and lifecycle behavior on Android/iOS devices; complete Milestone 8 and final SDK/reference review.
+- [x] Complete the Milestone 8 release/compatibility/rollback guide, final senior system-design and code-review exercises, Android unsigned release-build verification, and database downgrade-safety regression test.
+- [ ] Run hosted CI; integrate real authentication/backend contracts; define encrypted storage/key lifecycle, retention and background policy; add translated localization resources; validate plugin, deep-link, permission, and lifecycle behavior on Android/iOS devices; configure production signing/store operations and telemetry; complete final SDK/reference review.
