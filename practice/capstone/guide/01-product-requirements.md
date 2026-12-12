@@ -64,7 +64,7 @@ The capstone focuses on mobile-client responsibilities and the contracts it need
 - On reconnect, eligible operations are submitted with stable logical identity and retry policy.
 - A timeout after a possible server acceptance is treated as an unknown outcome and reconciled; it is not blindly converted into a new operation.
 
-**Current capstone slice:** Notes and checklist answers are saved to the local SQLite draft/outbox with stable operation IDs. A coordinator defines ordered delivery through injected contracts; SQLite persists attempts and outcomes, and the optional manual sync action reports the result. An HTTPS transport adapter implements the documented wire contract and is tested against a local HTTP test server. The default app is not configured with an endpoint or credentials, and no real backend exists; live delivery, checklist outcome presentation, and conflict reconciliation remain incomplete.
+**Current capstone slice:** Notes and checklist answers are saved to the local SQLite draft/outbox with stable operation IDs. An optional authenticated app mode signs into the local Go/PostgreSQL API, refreshes assignments cache-first, and sends pending operations through the existing coordinator. The backend enforces account-scoped assignment and idempotency. Offline demo mode remains the default when no API URL is configured. The local password/session system is for learning only; production identity-provider integration and conflict/version policy remain open.
 
 ### FR-4: Conflict and reassignment
 
@@ -144,7 +144,7 @@ Implemented and locally verified:
 
 Not yet accepted as production behavior:
 
-- Real backend upload, authentication/token-provider binding to the active account, idempotency and server-side content validation have not been verified.
+- Local resumable uploads now authenticate against the active account, validate work-order ownership, size/type/range and image signatures, and persist files on local disk with PostgreSQL metadata/checksums. Physical-device testing and managed object storage remain open.
 - App-support sandbox storage is not encryption. Define key management, retention, sign-out/account-switch cleanup, and remote deletion semantics.
 - OS background upload scheduling, real permission denial behavior, platform lifecycle recovery, and Android/iOS device/emulator checks remain open.
 
@@ -160,7 +160,7 @@ Implemented and locally verified:
 
 Not yet accepted as production behavior:
 
-- Demo account selection is not user authentication; no identity provider, token refresh, authorization enforcement, or account-bound transport is configured.
+- The local username/password login uses bcrypt hashes and revocable opaque sessions, but is not an external production identity provider; add provider integration, rate limiting, account lifecycle, and production session policy before deployment.
 - Local data is retained on sign-out under its account scope. Define policy for revocation, device loss, deletion, retention, encryption, and pending work before real user data is stored.
 - Custom schemes can be claimed by other apps. Use verified platform links where product requirements need domain ownership, and still authorize every target on the server.
 - Android/iOS cold/warm link delivery, process death, permission flows, screen-reader behavior on devices, and lifecycle/background task scheduling need device QA. Background execution remains best-effort.
@@ -170,7 +170,7 @@ Not yet accepted as production behavior:
 
 Implemented locally:
 
-- GitHub Actions workflow resolves the committed lockfile, checks formatting and analysis, runs tests with coverage, and builds unsigned Android/iOS artifacts. The workflow has not yet run on the hosted GitHub service.
+- GitHub Actions workflow resolves the committed lockfile, checks formatting and analysis, runs Flutter tests, builds unsigned Android/iOS artifacts, and now includes Go/PostgreSQL integration tests. The earlier Flutter-only hosted workflow passed; rerun the extended workflow to validate the new backend job.
 - Sync and attachment coordinators can emit typed privacy-safe diagnostic events. Default behavior is no-op; events contain only finite outcome enums and bounded counts/size buckets, not account/work-order IDs, text, media paths, tokens, or raw errors.
 - Local HTTP contract tests cover HTTPS endpoint restrictions, missing credentials, redirects, malformed/oversized responses, idempotency replay, and outcome mapping.
 
@@ -178,7 +178,7 @@ Still open:
 
 - Run and maintain the workflow in the actual repository host; pin third-party actions to reviewed immutable revisions before production use.
 - Define a production telemetry backend, owner, sampling/retention, privacy/legal review, access control, consent/notice requirements, dashboards, and incident runbooks. No telemetry is sent by this demo.
-- Verify endpoint/token binding, service authorization, and upload contracts against a real backend. Local test doubles do not establish server security or availability.
+- The local Go/PostgreSQL API now has database-backed tests for session revocation, account isolation, idempotency, and resumable uploads. Verify deployment TLS, provider-issued identity, object storage, and operational availability before production.
 - Complete device-level Android/iOS testing, secret/dependency scanning and release-signing controls; no release pipeline or production security certification is present.
 
 ## 11. Milestone 8 client-slice evidence and remaining acceptance
@@ -193,8 +193,8 @@ Completed in the review package:
 
 Still open:
 
-- Production application IDs, flavors, signing, store metadata/submission, hosted CI run, iOS build, staged rollout, dashboards/runbooks, and real-device verification.
-- Real authentication/backend, approved data retention/encryption/key lifecycle, background execution policy, translation resources, and security/privacy approvals.
+- Production application IDs, flavors, signing, store metadata/submission, iOS build, staged rollout, dashboards/runbooks, and real-device verification.
+- Production identity-provider integration, managed object storage and retention, approved encryption/key lifecycle, background execution policy, translation resources, and security/privacy approvals.
 
 ## 12. First-slice acceptance criteria (Milestone 1)
 

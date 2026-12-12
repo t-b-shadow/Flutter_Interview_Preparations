@@ -387,4 +387,14 @@ Not every section needs equal length. Avoid repeating material; cross-link to th
 - [x] Implement the Milestone 6 client slice: demo session/account switching, scoped service disposal, strict deep links, lifecycle privacy masking, and accessibility/text-scale tests.
 - [x] Implement the Milestone 7 client foundations: GitHub Actions quality/build workflow, CI execution of local contract/security tests, and allowlisted privacy-safe sync/upload diagnostics with a no-op default.
 - [x] Complete the Milestone 8 release/compatibility/rollback guide, final senior system-design and code-review exercises, Android unsigned release-build verification, and database downgrade-safety regression test.
-- [ ] Run hosted CI; integrate real authentication/backend contracts; define encrypted storage/key lifecycle, retention and background policy; add translated localization resources; validate plugin, deep-link, permission, and lifecycle behavior on Android/iOS devices; configure production signing/store operations and telemetry; complete final SDK/reference review.
+- [x] Run hosted CI successfully after aligning Dart formatting with the Flutter-bundled Dart SDK.
+- [ ] Rerun hosted CI with the new Go/PostgreSQL integration-test job included.
+- [x] Add a local PostgreSQL schema/seed and Go API for account-scoped work-order reads and idempotent note/checklist operations, with database-backed integration tests.
+- [x] Add local username/password authentication with bcrypt hashes, opaque expiring/revocable sessions, and Flutter secure token storage; keep external identity-provider integration as production work.
+- [x] Add cache-first remote work-order refresh with transactional SQLite merge that preserves pending drafts/outbox/answers and locally edited unassigned work orders.
+- [x] Add authenticated resumable attachment upload using local filesystem blobs, PostgreSQL metadata/checksums, server-side size/type/signature validation, and client resume support.
+- [x] Integrate authenticated Flutter refresh/sync/upload flows while retaining offline demo mode when no API URL is configured.
+- [ ] Replace local learning authentication with a selected production identity provider and deploy uploads to managed object storage with retention, backup, malware-scanning, and access policies.
+- [ ] Define production encrypted-storage/key lifecycle and OS background-work policy; add translated localization resources.
+- [ ] Validate auth, plugins, uploads, deep links, permissions, and lifecycle on physical Android/iOS devices; configure production TLS/signing, store operations, and telemetry.
+- [ ] Complete final SDK/package/reference review after production and device decisions are settled.

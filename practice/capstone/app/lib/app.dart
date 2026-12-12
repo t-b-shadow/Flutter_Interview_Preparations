@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'features/attachments/attachment_service.dart';
+import 'features/attachments/resumable_attachment_upload.dart';
 import 'features/work_orders/application/work_order_sync_coordinator.dart';
 import 'features/work_orders/domain/work_orders_repository.dart';
 import 'features/work_orders/presentation/work_orders_screen.dart';
@@ -69,8 +70,11 @@ class FieldOpsApp extends StatelessWidget {
     required this.repository,
     this.syncCoordinator,
     this.attachmentService,
+    this.attachmentUploadCoordinator,
+    this.refreshWorkOrders,
     this.accountLabel,
     this.onSignOut,
+    this.signOutLabel = 'Switch demo account / sign out',
     this.initialRoute,
     super.key,
   });
@@ -78,8 +82,11 @@ class FieldOpsApp extends StatelessWidget {
   final WorkOrdersRepository repository;
   final WorkOrderSyncCoordinator? syncCoordinator;
   final WorkOrderAttachmentService? attachmentService;
+  final ResumableAttachmentUploadCoordinator? attachmentUploadCoordinator;
+  final Future<void> Function()? refreshWorkOrders;
   final String? accountLabel;
   final VoidCallback? onSignOut;
+  final String signOutLabel;
   final String? initialRoute;
 
   @override
@@ -101,13 +108,17 @@ class FieldOpsApp extends StatelessWidget {
                 repository: repository,
                 syncCoordinator: syncCoordinator,
                 attachmentService: attachmentService,
+                attachmentUploadCoordinator: attachmentUploadCoordinator,
+                refreshWorkOrders: refreshWorkOrders,
                 accountLabel: accountLabel,
                 onSignOut: onSignOut,
+                signOutLabel: signOutLabel,
               )
             : WorkOrderDeepLinkTarget(
                 workOrderId: link.workOrderId,
                 repository: repository,
                 attachmentService: attachmentService,
+                attachmentUploadCoordinator: attachmentUploadCoordinator,
               );
         return MaterialPageRoute<void>(
           settings: settings,
@@ -121,13 +132,17 @@ class FieldOpsApp extends StatelessWidget {
                 repository: repository,
                 syncCoordinator: syncCoordinator,
                 attachmentService: attachmentService,
+                attachmentUploadCoordinator: attachmentUploadCoordinator,
+                refreshWorkOrders: refreshWorkOrders,
                 accountLabel: accountLabel,
                 onSignOut: onSignOut,
+                signOutLabel: signOutLabel,
               )
             : WorkOrderDeepLinkTarget(
                 workOrderId: link.workOrderId,
                 repository: repository,
                 attachmentService: attachmentService,
+                attachmentUploadCoordinator: attachmentUploadCoordinator,
               );
         return [
           MaterialPageRoute<void>(

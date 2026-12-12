@@ -74,6 +74,44 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  backend-quality:
+    name: Go/PostgreSQL integration tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: fieldops_app
+          POSTGRES_PASSWORD: integration-test-only
+          POSTGRES_DB: fieldops
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fieldops_app -d fieldops"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: practice/capstone/backend
+    env:
+      FIELDOPS_DATABASE_URL: postgres://fieldops_app:integration-test-only@127.0.0.1:5432/fieldops?sslmode=disable
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: practice/capstone/backend/go.mod
+          cache-dependency-path: practice/capstone/backend/go.sum
+
+      - name: Check formatting, test, and vet
+        run: |
+          test -z "$(gofmt -l ./cmd ./internal)"
+          go test -v ./...
+          go vet ./...
+
   ios-build:
     name: iOS no-code-sign build
     runs-on: macos-latest

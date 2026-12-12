@@ -1,0 +1,6 @@
+.env.local
+.pgpass.local
+/data/
+*.log
+/api
+/api.exe

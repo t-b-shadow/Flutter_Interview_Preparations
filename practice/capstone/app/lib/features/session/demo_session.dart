@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../../app.dart';
 import '../attachments/attachment_service.dart';
+import '../attachments/resumable_attachment_upload.dart';
+import '../work_orders/application/work_order_sync_coordinator.dart';
 import '../work_orders/domain/work_orders_repository.dart';
 
 class DemoAccountSession {
@@ -32,10 +34,16 @@ class SessionAppServices {
     required this.repository,
     required this.dispose,
     this.attachmentService,
+    this.attachmentUploadCoordinator,
+    this.syncCoordinator,
+    this.refreshWorkOrders,
   });
 
   final WorkOrdersRepository repository;
   final WorkOrderAttachmentService? attachmentService;
+  final ResumableAttachmentUploadCoordinator? attachmentUploadCoordinator;
+  final WorkOrderSyncCoordinator? syncCoordinator;
+  final Future<void> Function()? refreshWorkOrders;
   final Future<void> Function() dispose;
 }
 
@@ -148,8 +156,12 @@ class _DemoSessionShellState extends State<DemoSessionShell> {
       return FieldOpsApp(
         repository: services.repository,
         attachmentService: services.attachmentService,
+        attachmentUploadCoordinator: services.attachmentUploadCoordinator,
+        syncCoordinator: services.syncCoordinator,
+        refreshWorkOrders: services.refreshWorkOrders,
         accountLabel: session.displayName,
         onSignOut: () => unawaited(_activate(null)),
+        signOutLabel: 'Switch demo account / sign out',
       );
     }
 

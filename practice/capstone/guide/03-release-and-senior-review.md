@@ -4,7 +4,7 @@
 
 This is the Milestone 8 release/readiness package for the synthetic FieldOps client. It defines a safe release sequence and gives a candidate an integrated system-design and code-review exercise.
 
-It is not a store-release approval. The app has no production identity provider, API, data classification approval, encryption/key lifecycle, telemetry backend, store credentials, or real operational owner. Current local data and all HTTP services are synthetic/test-only. Android release signing is intentionally not configured; never distribute a debug-signed or unsigned build.
+It is not a store-release approval. The capstone now has a local Go/PostgreSQL API, local password/session auth, and filesystem-backed resumable uploads, but none is a production deployment: identity-provider integration, TLS hosting, managed object storage, data classification approval, encryption/key lifecycle, telemetry backend, store credentials, and an operational owner remain open. Android release signing is intentionally not configured; never distribute a debug-signed or unsigned build.
 
 ## 2. Release principles
 
@@ -99,7 +99,8 @@ No dashboard, SLO, alert, or runbook is configured in this capstone. Do not log 
 
 ### Engineering
 
-- [ ] `dart format --set-exit-if-changed`, `flutter analyze`, all tests, migration tests, and platform builds pass in hosted CI.
+- [x] The earlier Flutter-only hosted workflow passed formatting, analysis, tests, and unsigned CI builds.
+- [ ] Rerun the extended workflow, including the new Go/PostgreSQL integration-test job, after merging these changes.
 - [ ] Release build uses the intended flavor, unique application IDs, locked dependencies, and protected signing configuration; no debug key is used.
 - [ ] Dependency/license/security review and SBOM are recorded; critical advisories have owners and dispositions.
 - [ ] Android and iOS install, upgrade, permission, link, lifecycle, accessibility, and offline flows pass representative-device tests.
@@ -114,7 +115,7 @@ No dashboard, SLO, alert, or runbook is configured in this capstone. Do not log 
 - [ ] Staged rollout percentages, pause/rollback authority, kill-switch semantics, compatibility window, and support plan are agreed.
 - [ ] Store metadata, privacy disclosures, permission rationale, accessibility claims, and release notes match implemented behavior.
 
-**Current evidence:** local `flutter analyze`, the unit/widget/contract suite, and an Android debug Gradle build have passed during capstone work. Hosted CI, iOS/macOS build, signed artifacts, real backend, production telemetry, security certification, and store/device release checks remain unverified.
+**Current evidence:** local Go/PostgreSQL integration tests, `flutter analyze`, Flutter unit/widget/contract tests, and an Android debug Gradle build have passed. The earlier hosted Flutter workflow passed; hosted validation of the newly added backend job is pending. iOS/macOS device validation, signed artifacts, production identity/object storage, telemetry, security certification, and store/device release checks remain unverified.
 
 ## 7. Integrated senior system-design exercise
 
@@ -171,13 +172,13 @@ For each finding, state severity and user impact, cite the violated invariant/co
 
 Score each area from 1 (needs substantial prompting) to 4 (independent and production-minded):
 
-| Area | Evidence of a strong senior answer |
-| --- | --- |
-| Requirements | Clarifies authority, offline duration, privacy, accessibility, and compatibility constraints before proposing architecture. |
-| Correctness | Handles duplicate delivery, timeout-after-acceptance, ordering, conflicts, process death, and storage failures. |
-| Security/privacy | Binds identity to account scope, protects secrets/media, avoids content logs, and treats links/inputs as untrusted. |
-| Trade-offs | Compares viable choices, failure cost, rollout complexity, and evidence needed to revisit decisions. |
-| Operations | Defines measurable guardrails, alert ownership, staged rollout, and a safe recovery/rollback path. |
-| Communication | Explains the design clearly, states uncertainty, collaborates on alternatives, and does not invent past achievements. |
+| Area             | Evidence of a strong senior answer                                                                                          |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Requirements     | Clarifies authority, offline duration, privacy, accessibility, and compatibility constraints before proposing architecture. |
+| Correctness      | Handles duplicate delivery, timeout-after-acceptance, ordering, conflicts, process death, and storage failures.             |
+| Security/privacy | Binds identity to account scope, protects secrets/media, avoids content logs, and treats links/inputs as untrusted.         |
+| Trade-offs       | Compares viable choices, failure cost, rollout complexity, and evidence needed to revisit decisions.                        |
+| Operations       | Defines measurable guardrails, alert ownership, staged rollout, and a safe recovery/rollback path.                          |
+| Communication    | Explains the design clearly, states uncertainty, collaborates on alternatives, and does not invent past achievements.       |
 
 A ready candidate can present the architecture in 10–15 minutes, drill into one failure path, review the proposed change, identify open decisions, and explain what is locally verified versus production-unverified.

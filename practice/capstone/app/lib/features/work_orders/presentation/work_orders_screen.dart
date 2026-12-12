@@ -19,8 +19,10 @@ class WorkOrdersScreen extends StatefulWidget {
     this.syncCoordinator,
     this.attachmentService,
     this.attachmentUploadCoordinator,
+    this.refreshWorkOrders,
     this.accountLabel,
     this.onSignOut,
+    this.signOutLabel = 'Switch demo account / sign out',
     super.key,
   });
 
@@ -28,8 +30,10 @@ class WorkOrdersScreen extends StatefulWidget {
   final WorkOrderSyncCoordinator? syncCoordinator;
   final WorkOrderAttachmentService? attachmentService;
   final ResumableAttachmentUploadCoordinator? attachmentUploadCoordinator;
+  final Future<void> Function()? refreshWorkOrders;
   final String? accountLabel;
   final VoidCallback? onSignOut;
+  final String signOutLabel;
 
   @override
   State<WorkOrdersScreen> createState() => _WorkOrdersScreenState();
@@ -39,6 +43,7 @@ class _WorkOrdersScreenState extends State<WorkOrdersScreen>
     with WidgetsBindingObserver {
   late Future<List<WorkOrder>> _workOrders;
   bool _isSyncing = false;
+  bool _isRefreshing = false;
   bool _isForeground = true;
   Timer? _retryTimer;
   DateTime? _scheduledRetryAt;
@@ -52,6 +57,11 @@ class _WorkOrdersScreenState extends State<WorkOrdersScreen>
     _isForeground =
         lifecycleState == null || lifecycleState == AppLifecycleState.resumed;
     _loadWorkOrders();
+    if (widget.refreshWorkOrders != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_refreshRemoteWorkOrders(showFeedback: false));
+      });
+    }
   }
 
   @override
@@ -59,6 +69,10 @@ class _WorkOrdersScreenState extends State<WorkOrdersScreen>
     super.didUpdateWidget(oldWidget);
     if (widget.repository != oldWidget.repository) {
       _loadWorkOrders();
+    }
+    if (widget.refreshWorkOrders != oldWidget.refreshWorkOrders &&
+        widget.refreshWorkOrders != null) {
+      unawaited(_refreshRemoteWorkOrders(showFeedback: false));
     }
     if (widget.syncCoordinator != oldWidget.syncCoordinator) {
       _retryTimer?.cancel();
@@ -91,6 +105,37 @@ class _WorkOrdersScreenState extends State<WorkOrdersScreen>
 
   void _retry() {
     setState(_loadWorkOrders);
+  }
+
+  Future<void> _refreshRemoteWorkOrders({bool showFeedback = true}) async {
+    final refresh = widget.refreshWorkOrders;
+    if (refresh == null || _isRefreshing) return;
+    setState(() => _isRefreshing = true);
+    var succeeded = false;
+    try {
+      await refresh();
+      succeeded = true;
+    } catch (_) {
+      // The SQLite cache remains authoritative for display until a refresh works.
+    }
+    if (!mounted) return;
+    setState(() {
+      _isRefreshing = false;
+      _loadWorkOrders();
+    });
+    if (showFeedback) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              succeeded
+                  ? 'Work orders refreshed.'
+                  : 'Could not refresh. Cached work orders remain available.',
+            ),
+          ),
+        );
+    }
   }
 
   Future<void> _syncPendingOperations({bool showFeedback = true}) async {
@@ -144,6 +189,20 @@ class _WorkOrdersScreenState extends State<WorkOrdersScreen>
       appBar: AppBar(
         title: const Text('FieldOps'),
         actions: [
+          if (widget.refreshWorkOrders != null)
+            IconButton(
+              key: const ValueKey('refresh-work-orders'),
+              tooltip: 'Refresh work orders',
+              onPressed: _isRefreshing
+                  ? null
+                  : () => _refreshRemoteWorkOrders(),
+              icon: _isRefreshing
+                  ? const SizedBox.square(
+                      dimension: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.refresh),
+            ),
           if (syncCoordinator != null)
             IconButton(
               key: const ValueKey('sync-pending-operations'),
@@ -161,10 +220,10 @@ class _WorkOrdersScreenState extends State<WorkOrdersScreen>
               tooltip: 'Account: ${widget.accountLabel ?? 'current account'}',
               icon: const Icon(Icons.account_circle_outlined),
               onSelected: (_) => widget.onSignOut?.call(),
-              itemBuilder: (context) => const [
+              itemBuilder: (context) => [
                 PopupMenuItem(
                   value: 'switch-account',
-                  child: Text('Switch demo account / sign out'),
+                  child: Text(widget.signOutLabel),
                 ),
               ],
             ),
@@ -1103,12 +1162,14 @@ class WorkOrderDeepLinkTarget extends StatefulWidget {
     required this.workOrderId,
     required this.repository,
     this.attachmentService,
+    this.attachmentUploadCoordinator,
     super.key,
   });
 
   final String workOrderId;
   final WorkOrdersRepository repository;
   final WorkOrderAttachmentService? attachmentService;
+  final ResumableAttachmentUploadCoordinator? attachmentUploadCoordinator;
 
   @override
   State<WorkOrderDeepLinkTarget> createState() =>
@@ -1151,6 +1212,7 @@ class _WorkOrderDeepLinkTargetState extends State<WorkOrderDeepLinkTarget> {
         workOrder: workOrder,
         repository: widget.repository,
         attachmentService: widget.attachmentService,
+        attachmentUploadCoordinator: widget.attachmentUploadCoordinator,
       );
     },
   );

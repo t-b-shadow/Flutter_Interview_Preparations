@@ -679,6 +679,79 @@ class SqliteWorkOrdersRepository
     });
   }
 
+  Future<void> mergeRemoteWorkOrders(List<WorkOrder> remoteWorkOrders) async {
+    final ids = remoteWorkOrders.map((workOrder) => workOrder.id).toSet();
+    if (ids.length != remoteWorkOrders.length) {
+      throw ArgumentError('Remote work-order IDs must be unique.');
+    }
+
+    final cachedAt = DateTime.now().toUtc().millisecondsSinceEpoch;
+    await _database.transaction((transaction) async {
+      final cachedRows = await transaction.query(
+        _tableName,
+        where: 'account_scope_id = ?',
+        whereArgs: [_accountScopeId],
+        orderBy: 'position ASC, id ASC',
+      );
+      final preservedRows = <Map<String, Object?>>[];
+      for (final row in cachedRows) {
+        final id = row['id']! as String;
+        if (ids.contains(id)) continue;
+        final hasLocalState = await _hasLocalWorkOrderState(transaction, id);
+        if (hasLocalState) {
+          preservedRows.add(row);
+        } else {
+          await transaction.delete(
+            _tableName,
+            where: 'account_scope_id = ? AND id = ?',
+            whereArgs: [_accountScopeId, id],
+          );
+        }
+      }
+
+      final batch = transaction.batch();
+      for (var index = 0; index < remoteWorkOrders.length; index++) {
+        batch.insert(_tableName, {
+          'account_scope_id': _accountScopeId,
+          ..._rowFromWorkOrder(remoteWorkOrders[index]),
+          'position': index,
+          'cached_at': cachedAt,
+        }, conflictAlgorithm: sqflite.ConflictAlgorithm.replace);
+      }
+      for (var index = 0; index < preservedRows.length; index++) {
+        batch.update(
+          _tableName,
+          {'position': remoteWorkOrders.length + index},
+          where: 'account_scope_id = ? AND id = ?',
+          whereArgs: [_accountScopeId, preservedRows[index]['id']],
+        );
+      }
+      await batch.commit(noResult: true);
+    });
+  }
+
+  Future<bool> _hasLocalWorkOrderState(
+    sqflite.Transaction transaction,
+    String workOrderId,
+  ) async {
+    for (final table in [
+      _draftsTableName,
+      _outboxTableName,
+      _checklistAnswersTableName,
+      _attachmentsTableName,
+    ]) {
+      final rows = await transaction.query(
+        table,
+        columns: ['work_order_id'],
+        where: 'account_scope_id = ? AND work_order_id = ?',
+        whereArgs: [_accountScopeId, workOrderId],
+        limit: 1,
+      );
+      if (rows.isNotEmpty) return true;
+    }
+    return false;
+  }
+
   Future<void> seedDemoDataIfEmpty(List<WorkOrder> demoWorkOrders) async {
     final rows = await _database.rawQuery(
       'SELECT COUNT(*) AS count FROM $_tableName WHERE account_scope_id = ?',
