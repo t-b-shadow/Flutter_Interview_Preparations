@@ -388,7 +388,7 @@ Not every section needs equal length. Avoid repeating material; cross-link to th
 - [x] Implement the Milestone 7 client foundations: GitHub Actions quality/build workflow, CI execution of local contract/security tests, and allowlisted privacy-safe sync/upload diagnostics with a no-op default.
 - [x] Complete the Milestone 8 release/compatibility/rollback guide, final senior system-design and code-review exercises, Android unsigned release-build verification, and database downgrade-safety regression test.
 - [x] Run hosted CI successfully after aligning Dart formatting with the Flutter-bundled Dart SDK.
-- [ ] Rerun hosted CI with the new Go/PostgreSQL integration-test job included.
+- [x] Rerun hosted CI with the new Go/PostgreSQL integration-test job included.
 - [x] Add a local PostgreSQL schema/seed and Go API for account-scoped work-order reads and idempotent note/checklist operations, with database-backed integration tests.
 - [x] Add local username/password authentication with bcrypt hashes, opaque expiring/revocable sessions, and Flutter secure token storage; keep external identity-provider integration as production work.
 - [x] Add cache-first remote work-order refresh with transactional SQLite merge that preserves pending drafts/outbox/answers and locally edited unassigned work orders.
