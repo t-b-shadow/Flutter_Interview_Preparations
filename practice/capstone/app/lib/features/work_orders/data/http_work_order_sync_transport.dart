@@ -101,9 +101,8 @@ class HttpWorkOrderSyncTransport implements WorkOrderSyncTransport {
       );
 
       final response = await request.close().timeout(requestTimeout);
-      final responseBody = await _readResponseBody(
-        response,
-      ).timeout(requestTimeout);
+      final responseBody = await _readResponseBody(response)
+          .timeout(requestTimeout);
       return _mapResponse(
         statusCode: response.statusCode,
         body: responseBody,

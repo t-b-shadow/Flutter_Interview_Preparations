@@ -571,9 +571,8 @@ class _WorkOrderDetailScreenState extends State<WorkOrderDetailScreen> {
         'image_size_not_supported' => 'Choose a non-empty photo up to 10 MB.',
         _ => 'Choose a supported JPG, PNG, WebP, or HEIC image.',
       };
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

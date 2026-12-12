@@ -9,9 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   test('accepts only the app work-order route shape', () {
     expect(
-      WorkOrderDeepLink.parseInitialRoute(
-        'fieldops:/work-orders/WO-1042',
-      )?.workOrderId,
+      WorkOrderDeepLink.parseInitialRoute('fieldops:/work-orders/WO-1042')
+          ?.workOrderId,
       'WO-1042',
     );
     expect(

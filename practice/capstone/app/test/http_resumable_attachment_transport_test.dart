@@ -33,9 +33,8 @@ void main() {
             request.uri.path == '/v1/uploads/upload-session-1') {
           final range = request.headers.value(HttpHeaders.contentRangeHeader);
           seenRanges.add(range);
-          final match = RegExp(
-            r'^bytes (\d+)-(\d+)/(\d+)$',
-          ).firstMatch(range ?? '');
+          final match = RegExp(r'^bytes (\d+)-(\d+)/(\d+)$')
+              .firstMatch(range ?? '');
           expect(match, isNotNull);
           final start = int.parse(match!.group(1)!);
           final end = int.parse(match.group(2)!);

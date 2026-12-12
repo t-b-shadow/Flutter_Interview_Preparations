@@ -249,21 +249,17 @@ class SqliteWorkOrdersRepository
           ? timestamp
           : existingOperation['created_at']! as int;
 
-      await transaction.insert(
-        _checklistAnswersTableName,
-        {
-          'account_scope_id': _accountScopeId,
-          'work_order_id': workOrderId,
-          'item_id': itemId,
-          'is_complete': isComplete ? 1 : 0,
-          'sync_state': WorkOrderSyncState.pendingSync.name,
-          'reason_code': null,
-          'server_is_complete': null,
-          'operation_id': operationId,
-          'updated_at': timestamp,
-        },
-        conflictAlgorithm: sqflite.ConflictAlgorithm.replace,
-      );
+      await transaction.insert(_checklistAnswersTableName, {
+        'account_scope_id': _accountScopeId,
+        'work_order_id': workOrderId,
+        'item_id': itemId,
+        'is_complete': isComplete ? 1 : 0,
+        'sync_state': WorkOrderSyncState.pendingSync.name,
+        'reason_code': null,
+        'server_is_complete': null,
+        'operation_id': operationId,
+        'updated_at': timestamp,
+      }, conflictAlgorithm: sqflite.ConflictAlgorithm.replace);
 
       final outboxValues = {
         'payload_json': payload,

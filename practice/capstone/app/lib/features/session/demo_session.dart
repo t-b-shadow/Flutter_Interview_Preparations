@@ -39,8 +39,9 @@ class SessionAppServices {
   final Future<void> Function() dispose;
 }
 
-typedef SessionServicesFactory =
-    Future<SessionAppServices> Function(DemoAccountSession session);
+typedef SessionServicesFactory = Future<SessionAppServices> Function(
+  DemoAccountSession session,
+);
 
 /// Demo-only account boundary. It is deliberately not an identity provider.
 class DemoSessionShell extends StatefulWidget {
